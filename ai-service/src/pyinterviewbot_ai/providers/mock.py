@@ -96,6 +96,8 @@ class MockLanguageModel:
         user_prompt: str,
         context: TurnContext,
     ) -> AgentTurnDecision:
+        if context.purpose == "score":
+            return self._score(context)
         if context.turn_number == 0:
             opening = (
                 context.question_bank[0]
@@ -133,16 +135,11 @@ class MockLanguageModel:
             )
 
         node_id = pending[0]
-        word_count = len(context.latest_answer.split())
-        status = "confirmed" if word_count >= 8 else "weak"
-        note = (
-            f"Candidate answer on turn {context.turn_number} "
-            + ("contained specific detail." if status == "confirmed" else "was generic.")
-        )
+        update = mock_score(node_id, context.latest_answer, context.turn_number)
         remaining = pending[1:]
         if not remaining:
             return AgentTurnDecision(
-                evidence_updates=[EvidenceUpdate(node=node_id, status=status, note=note)],
+                evidence_updates=[update],
                 next_action="conclude",
                 question_text=MOCK_CLOSING,
                 is_complete=True,
@@ -153,11 +150,54 @@ class MockLanguageModel:
             "Could you go deeper into that with a specific example?"
         )
         return AgentTurnDecision(
-            evidence_updates=[EvidenceUpdate(node=node_id, status=status, note=note)],
-            next_action="probe",
+            evidence_updates=[update],
+            next_action="move_on",
             question_text=question,
             is_complete=False,
         )
+
+    @staticmethod
+    def _score(context: TurnContext) -> AgentTurnDecision:
+        """Grade only: the first node without evidence gets this answer."""
+        pending = [
+            node.id
+            for node in context.evidence_nodes
+            if context.evidence_statuses.get(node.id, "not_addressed") == "not_addressed"
+        ]
+        updates = (
+            [mock_score(pending[0], context.latest_answer, context.turn_number)]
+            if pending and context.latest_answer.strip()
+            else []
+        )
+        return AgentTurnDecision(
+            evidence_updates=updates,
+            next_action="probe",
+            question_text="",
+            is_complete=False,
+        )
+
+
+def mock_score(node_id: str, answer: str, turn_number: int) -> EvidenceUpdate:
+    """Deterministic word-count heuristic standing in for a real grader."""
+    word_count = len(answer.split())
+    if word_count >= 14:
+        status, score, confidence = "confirmed", 4, "high"
+    elif word_count >= 8:
+        status, score, confidence = "confirmed", 3, "medium"
+    else:
+        status, score, confidence = "weak", 1, "medium"
+    note = f"Candidate answer on turn {turn_number} " + (
+        "contained specific detail." if status == "confirmed" else "was generic."
+    )
+    missing = "" if score >= 3 else "A concrete example with specifics the candidate owned."
+    return EvidenceUpdate(
+        node=node_id,
+        status=status,
+        note=note,
+        score=score,
+        confidence=confidence,
+        missing=missing,
+    )
 
 
 __all__ = [
@@ -166,4 +206,5 @@ __all__ = [
     "MockLanguageModel",
     "MockSpeechToText",
     "MockTextToSpeech",
+    "mock_score",
 ]

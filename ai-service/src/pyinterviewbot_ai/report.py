@@ -8,6 +8,7 @@ plus human review state.
 
 from __future__ import annotations
 
+from collections import Counter
 from uuid import UUID
 
 from .models import (
@@ -15,10 +16,12 @@ from .models import (
     EvidenceRecord,
     NodeAssessment,
     PrioritySetting,
+    QuestionScore,
     RedFlag,
     ReviewCorrection,
     SessionReport,
     TranscriptSegment,
+    TurnAction,
 )
 from .providers.base import EvidenceNodeSpec
 from .templates import InterviewTemplate
@@ -51,12 +54,33 @@ def _quote_for_turn(
     return ""
 
 
-def _uncertainty_for(status: str, citations: list[EvidenceCitation]) -> str:
+def _question_for_turn(
+    transcript: list[TranscriptSegment], answer_turn: int
+) -> str:
+    """Return the interviewer text that a candidate answer on ``answer_turn`` answered."""
+    for segment in transcript:
+        if segment.turn_number == answer_turn - 1 and segment.speaker == "ai":
+            return segment.text[:500]
+    return ""
+
+
+def _uncertainty_for(
+    status: str, citations: list[EvidenceCitation], confidence: str | None = None
+) -> str:
     if status == "not_addressed" or not citations:
         return "high"
     if status == "confirmed":
-        return "low"
+        return "medium" if confidence == "low" else "low"
     return "high"
+
+
+def _missing_information(records: list[EvidenceRecord]) -> list[str]:
+    seen: list[str] = []
+    for record in reversed(records):
+        text = record.missing.strip()
+        if text and text not in seen:
+            seen.append(text)
+    return seen[:3]
 
 
 def _assess_node(
@@ -76,9 +100,14 @@ def _assess_node(
             node=record.node,
             status=record.status,
             transcript_turn=record.turn_number,
+            question=_question_for_turn(transcript, record.turn_number),
             quote=_quote_for_turn(transcript, record.turn_number),
             note=record.note,
             human_decision=latest_decision,
+            score=record.score,
+            confidence=record.confidence,
+            missing=record.missing,
+            graded_by=record.graded_by,
         )
         for record in records
     ]
@@ -88,7 +117,12 @@ def _assess_node(
         description=node.description,
         status=status,
         evidence_strength=_STRENGTH.get(status),
-        uncertainty=_uncertainty_for(status, citations),
+        uncertainty=_uncertainty_for(
+            status, citations, latest.confidence if latest else None
+        ),
+        score=latest.score if latest else None,
+        confidence=latest.confidence if latest else None,
+        missing_information=_missing_information(records),
         priority=priority,
         priority_weight=priority_weight,
         priority_status=_PRIORITY_STATUS.get(status, "not_demonstrated"),
@@ -185,12 +219,38 @@ def _build_red_flags(
     assessments: list[NodeAssessment],
     transcript: list[TranscriptSegment],
     is_complete: bool | None,
+    turn_actions: list[TurnAction] | None = None,
+    resume_claim_source: str | None = None,
 ) -> list[RedFlag]:
     red_flags = [
         flag
         for item in assessments
         for flag in (_node_red_flags(item) + _review_red_flags(item))
     ]
+    for action in turn_actions or []:
+        if action.scoring_error:
+            red_flags.append(
+                RedFlag(
+                    code="answer_not_scored",
+                    severity="medium",
+                    message="The independent grader failed on this answer; it was not scored.",
+                    evidence_turn=action.turn_number,
+                    quote=_quote_for_turn(transcript, action.turn_number),
+                    source="session",
+                )
+            )
+    if resume_claim_source == "demo_seed":
+        red_flags.append(
+            RedFlag(
+                code="demo_resume_claim",
+                severity="low",
+                message=(
+                    "The opening question referenced a built-in demo claim, not this "
+                    "candidate's resume."
+                ),
+                source="session",
+            )
+        )
     if not transcript:
         red_flags.append(
             RedFlag(
@@ -210,6 +270,38 @@ def _build_red_flags(
             )
         )
     return red_flags
+
+
+def _question_scores(
+    transcript: list[TranscriptSegment],
+    evidence: list[EvidenceRecord],
+    turn_actions: list[TurnAction],
+) -> list[QuestionScore]:
+    actions = {action.turn_number: action for action in turn_actions}
+    rows: list[QuestionScore] = []
+    for segment in transcript:
+        if segment.speaker != "candidate":
+            continue
+        answer_turn = segment.turn_number
+        question_action = actions.get(answer_turn - 1)
+        answer_action = actions.get(answer_turn)
+        rows.append(
+            QuestionScore(
+                question_turn=answer_turn - 1,
+                answer_turn=answer_turn,
+                question=_question_for_turn(transcript, answer_turn),
+                answer_excerpt=segment.text[:280],
+                action=question_action.applied_action if question_action else None,
+                follow_up_of=question_action.parent_turn if question_action else None,
+                node_scores={
+                    record.node: record.score
+                    for record in evidence
+                    if record.turn_number == answer_turn
+                },
+                scored=not (answer_action and answer_action.scoring_error),
+            )
+        )
+    return rows
 
 
 def _priority_gaps(assessments: list[NodeAssessment]) -> list[str]:
@@ -241,8 +333,11 @@ def build_report(
     reviews: list[ReviewCorrection] | None = None,
     priorities: list[PrioritySetting] | None = None,
     is_complete: bool | None = None,
+    turn_actions: list[TurnAction] | None = None,
+    resume_claim_source: str | None = None,
 ) -> SessionReport:
     reviews = reviews or []
+    turn_actions = turn_actions or []
     priority_map = {item.node: item for item in (priorities or [])}
     assessments = [
         _assess_node(node, transcript, evidence, reviews, priority_map)
@@ -261,7 +356,10 @@ def build_report(
         if item.status != "not_addressed"
     )
     weighted_coverage = round(addressed_weight / total_weight, 3)
-    red_flags = _build_red_flags(assessments, transcript, is_complete)
+    red_flags = _build_red_flags(
+        assessments, transcript, is_complete, turn_actions, resume_claim_source
+    )
+    grading_methods = Counter(record.graded_by or "unrecorded" for record in evidence)
 
     return SessionReport(
         session_id=session_id,
@@ -277,8 +375,16 @@ def build_report(
         overall_uncertainty=_overall_uncertainty(
             coverage, contradictions, high_count, total
         ),
+        question_scores=_question_scores(transcript, evidence, turn_actions),
+        grading_methods=dict(grading_methods),
+        resume_claim_source=resume_claim_source,
         limitations=[
             "Evidence strength is a rubric label, not a hiring recommendation.",
+            (
+                "Scores (0-4) come from anchored rubric descriptions; an independent grader "
+                "assigns them separately from the interviewer, and low-confidence scores need "
+                "human checking."
+            ),
             "Model-written notes are inference; transcript quotes are the observed evidence.",
             (
                 "Accent, vocal attractiveness, emotion, personality, protected characteristics, "

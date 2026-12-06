@@ -22,12 +22,26 @@ ChannelName = Literal[
     "teams",
 ]
 NextAction = Literal["probe", "clarify", "challenge", "move_on", "simulate", "conclude"]
+Confidence = Literal["low", "medium", "high"]
+GradedBy = Literal["independent_scorer", "interviewer_inline"]
+ResumeClaimSource = Literal["request_claim", "resume_text", "resume_text_generic", "demo_seed", "none"]
+MAX_RUBRIC_SCORE = 4
 
 
 class StartSessionRequest(BaseModel):
     resume_seed: bool = True
     template_id: str | None = None
     workflow_id: UUID | None = None
+    resume_text: str | None = Field(
+        default=None,
+        max_length=50_000,
+        description="Candidate resume text; the opening claim is extracted from it.",
+    )
+    resume_claim: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Explicit resume claim to open with; overrides resume_text.",
+    )
 
 
 class StartSessionResponse(BaseModel):
@@ -63,6 +77,19 @@ class EvidenceUpdate(BaseModel):
     node: str = Field(description="Evidence node id this update applies to")
     status: EvidenceStatus
     note: str = Field(description="One sentence: what the candidate said that supports this status")
+    score: int | None = Field(
+        default=None,
+        ge=0,
+        le=MAX_RUBRIC_SCORE,
+        description="Anchored rubric score 0-4 for this node on this answer",
+    )
+    confidence: Confidence | None = Field(
+        default=None, description="How sure the grader is that the score is right"
+    )
+    missing: str = Field(
+        default="",
+        description="What a strong answer would have included that this one did not",
+    )
 
 
 class AgentTurnDecision(BaseModel):
@@ -89,6 +116,22 @@ class EvidenceRecord(BaseModel):
     status: EvidenceStatus
     note: str
     turn_number: int
+    score: int | None = None
+    confidence: Confidence | None = None
+    missing: str = ""
+    graded_by: GradedBy | None = None
+    grader_model: str | None = None
+
+
+class TurnAction(BaseModel):
+    """Provenance for one interviewer turn: what it decided and why."""
+
+    turn_number: int
+    requested_action: str
+    applied_action: str
+    parent_turn: int | None = None
+    governed_reason: str | None = None
+    scoring_error: str | None = None
 
 
 class SessionListItem(BaseModel):
@@ -108,6 +151,7 @@ class SessionSummary(BaseModel):
     session_id: UUID
     template_id: str = "rag_architect"
     resume_claim: str
+    resume_claim_source: ResumeClaimSource = "demo_seed"
     is_complete: bool
     transcript: list[TranscriptSegment]
     evidence: list[EvidenceRecord]
@@ -132,9 +176,14 @@ class EvidenceCitation(BaseModel):
     node: str
     status: EvidenceStatus
     transcript_turn: int
+    question: str = ""
     quote: str
     note: str
     note_is_model_inference: bool = True
+    score: int | None = Field(default=None, ge=0, le=MAX_RUBRIC_SCORE)
+    confidence: Confidence | None = None
+    missing: str = ""
+    graded_by: GradedBy | None = None
     human_decision: Literal["confirm", "reject", "needs_more_evidence"] | None = None
 
 
@@ -145,6 +194,10 @@ class NodeAssessment(BaseModel):
     evidence_strength: int | None = Field(default=None, ge=0, le=3)
     max_evidence_strength: int = 3
     uncertainty: Literal["low", "medium", "high"]
+    score: int | None = Field(default=None, ge=0, le=MAX_RUBRIC_SCORE)
+    max_score: int = MAX_RUBRIC_SCORE
+    confidence: Confidence | None = None
+    missing_information: list[str] = Field(default_factory=list)
     priority: PriorityLevel = "important"
     priority_weight: int = Field(default=2, ge=1, le=5)
     priority_status: PriorityStatus = "partial"
@@ -163,6 +216,19 @@ class RedFlag(BaseModel):
     requires_human_review: bool = True
 
 
+class QuestionScore(BaseModel):
+    """Per-question view: the question, the answer, and what was scored."""
+
+    question_turn: int
+    answer_turn: int
+    question: str
+    answer_excerpt: str
+    action: str | None = None
+    follow_up_of: int | None = None
+    node_scores: dict[str, int | None] = Field(default_factory=dict)
+    scored: bool = True
+
+
 class SessionReport(BaseModel):
     session_id: UUID
     template_id: str
@@ -176,6 +242,9 @@ class SessionReport(BaseModel):
     red_flag_count: int = 0
     contradictions: int
     overall_uncertainty: Literal["low", "medium", "high"]
+    question_scores: list[QuestionScore] = Field(default_factory=list)
+    grading_methods: dict[str, int] = Field(default_factory=dict)
+    resume_claim_source: ResumeClaimSource | None = None
     human_review_required: bool = True
     decision_support_only: bool = True
     limitations: list[str] = Field(default_factory=list)

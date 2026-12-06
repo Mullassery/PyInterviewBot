@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 _NEXT_ACTIONS = {"probe", "clarify", "challenge", "move_on", "simulate", "conclude"}
 _EVIDENCE_STATUSES = {"confirmed", "weak", "contradicted", "not_addressed"}
+_CONFIDENCES = {"low", "medium", "high"}
 
 
 def normalize_decision(payload: Any) -> AgentTurnDecision:
@@ -30,7 +31,7 @@ def normalize_decision(payload: Any) -> AgentTurnDecision:
         raise TypeError("model output is not a JSON object")
     data = dict(payload)
     updates = data.get("evidence_updates")
-    normalized_updates: list[dict[str, str]] = []
+    normalized_updates: list[dict[str, Any]] = []
     if isinstance(updates, list):
         for update in updates:
             if not isinstance(update, dict):
@@ -39,9 +40,16 @@ def normalize_decision(payload: Any) -> AgentTurnDecision:
             status = update.get("status")
             note = update.get("note", "")
             if isinstance(node, str) and status in _EVIDENCE_STATUSES:
-                normalized_updates.append(
-                    {"node": node, "status": status, "note": str(note)}
-                )
+                item: dict[str, Any] = {"node": node, "status": status, "note": str(note)}
+                score = update.get("score")
+                if isinstance(score, (int, float)) and not isinstance(score, bool):
+                    item["score"] = max(0, min(4, int(score)))
+                confidence = str(update.get("confidence", "")).strip().lower()
+                if confidence in _CONFIDENCES:
+                    item["confidence"] = confidence
+                if update.get("missing"):
+                    item["missing"] = str(update["missing"])
+                normalized_updates.append(item)
     data["evidence_updates"] = normalized_updates
 
     action = data.get("next_action", data.get("action", "probe"))

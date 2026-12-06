@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 
 from .. import asr, llm, tts
+from ..asr_config import default_whisper_model
 from ..models import AgentTurnDecision
 from .base import (
     ProviderCapabilities,
@@ -20,6 +21,7 @@ class LocalSpeechToText:
             kind="asr",
             local=True,
             streaming_input=False,
+            languages=("en",) if default_whisper_model().endswith(".en") else ("multilingual",),
             notes="Per-utterance transcription; models are loaded lazily.",
         )
 
@@ -29,7 +31,7 @@ class LocalSpeechToText:
     async def transcribe(
         self, pcm16_16khz: bytes, *, language: str = "en"
     ) -> TranscriptResult:
-        text = await asr.transcribe(pcm16_16khz)
+        text = await asr.transcribe(pcm16_16khz, language)
         return TranscriptResult(text=text, language=language)
 
 

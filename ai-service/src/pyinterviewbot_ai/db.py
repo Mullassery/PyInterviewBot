@@ -21,6 +21,7 @@ from .models import (
     ReviewCorrection,
     SessionListItem,
     TranscriptSegment,
+    TurnAction,
 )
 from .resume import ResumeClaim
 
@@ -67,6 +68,19 @@ SESSION_COLUMN_MIGRATIONS = (
         "owner_subject",
         "ALTER TABLE sessions ADD COLUMN owner_subject TEXT",
     ),
+    (
+        "resume_claim_source",
+        "ALTER TABLE sessions ADD COLUMN resume_claim_source TEXT NOT NULL "
+        "DEFAULT 'demo_seed'",
+    ),
+)
+
+EVIDENCE_SCORING_COLUMNS = (
+    ("score", "ALTER TABLE evidence ADD COLUMN score INTEGER"),
+    ("confidence", "ALTER TABLE evidence ADD COLUMN confidence TEXT"),
+    ("missing", "ALTER TABLE evidence ADD COLUMN missing TEXT NOT NULL DEFAULT ''"),
+    ("graded_by", "ALTER TABLE evidence ADD COLUMN graded_by TEXT"),
+    ("grader_model", "ALTER TABLE evidence ADD COLUMN grader_model TEXT"),
 )
 
 SCHEMA = """
@@ -274,6 +288,21 @@ CREATE TABLE IF NOT EXISTS workflow_audit (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS turn_actions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    turn_number INTEGER NOT NULL,
+    requested_action TEXT NOT NULL,
+    applied_action TEXT NOT NULL,
+    parent_turn INTEGER,
+    governed_reason TEXT,
+    scoring_error TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_turn_actions_session
+    ON turn_actions(session_id, turn_number);
+
 CREATE TABLE IF NOT EXISTS schema_migrations (
     name TEXT PRIMARY KEY,
     applied_at TEXT NOT NULL
@@ -444,11 +473,20 @@ async def _migrate_compliance_tenant(conn: aiosqlite.Connection) -> None:
     )
 
 
+async def _migrate_evidence_scoring(conn: aiosqlite.Connection) -> None:
+    cursor = await conn.execute("PRAGMA table_info(evidence)")
+    columns = {row[1] for row in await cursor.fetchall()}
+    for name, statement in EVIDENCE_SCORING_COLUMNS:
+        if name not in columns:
+            await conn.execute(statement)
+
+
 MIGRATIONS = (
     ("001_single_active_deployment", _migrate_single_active_deployment),
     ("002_session_tenant", _migrate_session_tenant),
     ("003_channel_tenant", _migrate_channel_tenant),
     ("004_compliance_tenant", _migrate_compliance_tenant),
+    ("005_evidence_scoring", _migrate_evidence_scoring),
 )
 
 
@@ -518,6 +556,7 @@ async def create_session(
     template_snapshot_json: str | None = None,
     owner_subject: str,
     audit_source: str,
+    resume_claim_source: str = "demo_seed",
 ) -> None:
     async with connect() as db:
         now = datetime.now(UTC)
@@ -526,8 +565,9 @@ async def create_session(
             "(id, created_at, resume_claim, template_id, token_hash, "
             "resume_enabled, resume_window_minutes, resume_deadline, "
             "workflow_id, workflow_version, workflow_content_hash, "
-            "workflow_deployment_id, template_snapshot_json, owner_subject) "
-            "VALUES (?, ?, ?, ?, ?, 1, 1440, ?, ?, ?, ?, ?, ?, ?)",
+            "workflow_deployment_id, template_snapshot_json, owner_subject, "
+            "resume_claim_source) "
+            "VALUES (?, ?, ?, ?, ?, 1, 1440, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 str(session_id),
                 now.isoformat(),
@@ -541,6 +581,7 @@ async def create_session(
                 workflow_deployment_id,
                 template_snapshot_json,
                 owner_subject,
+                resume_claim_source,
             ),
         )
         details = {
@@ -589,14 +630,76 @@ async def record_evidence(
     note: str,
     turn_number: int,
     competency: str = COMPETENCY,
+    *,
+    score: int | None = None,
+    confidence: str | None = None,
+    missing: str = "",
+    graded_by: str | None = None,
+    grader_model: str | None = None,
 ) -> None:
     async with connect() as db:
         await db.execute(
-            "INSERT INTO evidence (session_id, competency, node, status, note, turn_number, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (str(session_id), competency, node, status, note, turn_number, _now()),
+            "INSERT INTO evidence (session_id, competency, node, status, note, turn_number, "
+            "created_at, score, confidence, missing, graded_by, grader_model) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                str(session_id),
+                competency,
+                node,
+                status,
+                note,
+                turn_number,
+                _now(),
+                score,
+                confidence,
+                missing,
+                graded_by,
+                grader_model,
+            ),
         )
         await db.commit()
+
+
+async def record_turn_action(session_id: UUID, action: TurnAction) -> None:
+    async with connect() as db:
+        await db.execute(
+            "INSERT INTO turn_actions (session_id, turn_number, requested_action, "
+            "applied_action, parent_turn, governed_reason, scoring_error, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                str(session_id),
+                action.turn_number,
+                action.requested_action,
+                action.applied_action,
+                action.parent_turn,
+                action.governed_reason,
+                action.scoring_error,
+                _now(),
+            ),
+        )
+        await db.commit()
+
+
+async def get_turn_actions(session_id: UUID) -> list[TurnAction]:
+    async with connect() as db:
+        db.row_factory = aiosqlite.Row
+        cursor = await db.execute(
+            "SELECT turn_number, requested_action, applied_action, parent_turn, "
+            "governed_reason, scoring_error FROM turn_actions "
+            "WHERE session_id = ? ORDER BY id ASC",
+            (str(session_id),),
+        )
+        return [
+            TurnAction(
+                turn_number=r["turn_number"],
+                requested_action=r["requested_action"],
+                applied_action=r["applied_action"],
+                parent_turn=r["parent_turn"],
+                governed_reason=r["governed_reason"],
+                scoring_error=r["scoring_error"],
+            )
+            for r in await cursor.fetchall()
+        ]
 
 
 async def set_turn_count(session_id: UUID, turn_count: int) -> None:
@@ -676,6 +779,9 @@ async def delete_session(
             "DELETE FROM evidence WHERE session_id = ?", (str(session_id),)
         )
         await db.execute(
+            "DELETE FROM turn_actions WHERE session_id = ?", (str(session_id),)
+        )
+        await db.execute(
             "DELETE FROM transcript_segments WHERE session_id = ?", (str(session_id),)
         )
         cursor = await db.execute(
@@ -746,7 +852,8 @@ async def get_evidence(session_id: UUID) -> list[EvidenceRecord]:
     async with connect() as db:
         db.row_factory = aiosqlite.Row
         cursor = await db.execute(
-            "SELECT competency, node, status, note, turn_number FROM evidence "
+            "SELECT competency, node, status, note, turn_number, score, confidence, "
+            "missing, graded_by, grader_model FROM evidence "
             "WHERE session_id = ? ORDER BY id ASC",
             (str(session_id),),
         )
@@ -758,6 +865,11 @@ async def get_evidence(session_id: UUID) -> list[EvidenceRecord]:
                 status=r["status"],
                 note=r["note"],
                 turn_number=r["turn_number"],
+                score=r["score"],
+                confidence=r["confidence"],
+                missing=r["missing"] or "",
+                graded_by=r["graded_by"],
+                grader_model=r["grader_model"],
             )
             for r in rows
         ]

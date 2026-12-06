@@ -6,6 +6,30 @@ pre-1.0 and does not yet follow Semantic Versioning strictly.
 
 ## [Unreleased]
 
+### Added (independent scoring and turn policy)
+
+- Answers are graded by a separate rubric call (`scoring.py`) that runs
+  concurrently with the interviewer; the interviewer no longer grades.
+  `PYINTERVIEWBOT_SCORING_MODE=inline` keeps the old single-call behaviour.
+- Anchored 0-4 scores, per-node confidence, missing-information notes,
+  `graded_by` and `grader_model` on every evidence row (migration
+  `005_evidence_scoring`).
+- `next_action` is now executed (`turn_policy.py`): follow-ups are capped per
+  thread, repeated questions are replaced, and every decision is stored in
+  `turn_actions` with its parent question and override reason.
+- Reports add per-question scores, grading-method counts, the questions that
+  produced each citation, and `answer_not_scored` / `demo_resume_claim` red
+  flags. Markdown, HTML and CSV exports show scores.
+- `POST /sessions` accepts `resume_text` or `resume_claim`, so the opening
+  claim comes from the candidate rather than the built-in demo claim;
+  `resume_seed: false` opens without a claim.
+- `PYINTERVIEWBOT_ASR_LANGUAGE` and `?language=` on `/asr/transcribe`;
+  English-only Whisper models reject other languages with a 400.
+- Scoring evaluation harness (`python -m pyinterviewbot_ai.evaluation`) with a
+  synthetic-labelled bootstrap dataset in `ai-service/evals/`.
+
+See [`docs/SCORING.md`](docs/SCORING.md).
+
 ### Changed (Voxora default LLM provider)
 
 - The LLM provider now defaults to `voxora` when Voxora env

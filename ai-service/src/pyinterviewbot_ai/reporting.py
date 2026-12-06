@@ -31,6 +31,11 @@ def _citation_rows(report: SessionReport) -> list[dict[str, str | int | None]]:
                     "priority": assessment.priority,
                     "priority_weight": assessment.priority_weight,
                     "priority_status": assessment.priority_status,
+                    "score": None,
+                    "confidence": None,
+                    "missing": "; ".join(assessment.missing_information),
+                    "graded_by": None,
+                    "question": "",
                     "turn": None,
                     "quote": "",
                     "model_note": "",
@@ -49,6 +54,11 @@ def _citation_rows(report: SessionReport) -> list[dict[str, str | int | None]]:
                     "priority": assessment.priority,
                     "priority_weight": assessment.priority_weight,
                     "priority_status": assessment.priority_status,
+                    "score": citation.score,
+                    "confidence": citation.confidence,
+                    "missing": citation.missing,
+                    "graded_by": citation.graded_by,
+                    "question": citation.question,
                     "turn": citation.transcript_turn,
                     "quote": citation.quote,
                     "model_note": citation.note,
@@ -56,6 +66,38 @@ def _citation_rows(report: SessionReport) -> list[dict[str, str | int | None]]:
                 }
             )
     return rows
+
+
+def _markdown_question_scores(report: SessionReport) -> list[str]:
+    lines: list[str] = []
+    if report.question_scores:
+        lines.extend(
+            [
+                "",
+                "## Per-question scores",
+                "",
+                "| Turn | Question type | Follow-up of | Question | Scores |",
+                "| --- | --- | --- | --- | --- |",
+            ]
+        )
+    for item in report.question_scores:
+        scores = ", ".join(
+            f"{node}={'' if score is None else score}"
+            for node, score in item.node_scores.items()
+        ) or ("not scored" if not item.scored else "no rubric signal")
+        lines.append(
+            "| {turn} | {action} | {parent} | {question} | {scores} |".format(
+                turn=item.answer_turn,
+                action=_markdown_escape(item.action or ""),
+                parent="" if item.follow_up_of is None else item.follow_up_of,
+                question=_markdown_escape(item.question),
+                scores=_markdown_escape(scores),
+            )
+        )
+    if report.grading_methods:
+        methods = ", ".join(f"{k}: {v}" for k, v in sorted(report.grading_methods.items()))
+        lines.extend(["", f"Grading methods: {_markdown_escape(methods)}"])
+    return lines
 
 
 def render_markdown(report: SessionReport, summary: SessionSummary) -> str:
@@ -76,16 +118,19 @@ def render_markdown(report: SessionReport, summary: SessionSummary) -> str:
         "",
         "## Rubric evidence",
         "",
-        "| Node | Priority | Status | Priority status | Strength | Uncertainty | Turn | Candidate quote |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| Node | Priority | Status | Score (0-4) | Confidence | Priority status | Strength | Uncertainty | Turn | Candidate quote | Missing |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for row in _citation_rows(report):
         turn = "" if row["turn"] is None else str(row["turn"])
         lines.append(
-            "| {node} | {priority} | {status} | {priority_status} | {strength} | {uncertainty} | {turn} | {quote} |".format(
+            "| {node} | {priority} | {status} | {score} | {confidence} | {priority_status} | {strength} | {uncertainty} | {turn} | {quote} | {missing} |".format(
                 node=_markdown_escape(str(row["node"])),
                 priority=_markdown_escape(str(row["priority"])),
                 status=_markdown_escape(str(row["status"])),
+                score="" if row["score"] is None else row["score"],
+                confidence=_markdown_escape(str(row["confidence"] or "")),
+                missing=_markdown_escape(str(row["missing"] or "")),
                 priority_status=_markdown_escape(str(row["priority_status"])),
                 strength="" if row["strength"] is None else row["strength"],
                 uncertainty=_markdown_escape(str(row["uncertainty"])),
@@ -93,6 +138,7 @@ def render_markdown(report: SessionReport, summary: SessionSummary) -> str:
                 quote=_markdown_escape(str(row["quote"] or "")),
             )
         )
+    lines.extend(_markdown_question_scores(report))
     lines.extend(["", "## Red flags", ""])
     if report.red_flags:
         lines.extend(
@@ -150,11 +196,14 @@ def render_html(report: SessionReport, summary: SessionSummary) -> str:
             f"<td>{escape(str(row['node']))}</td>"
             f"<td>{escape(str(row['priority']))}</td>"
             f"<td>{escape(str(row['status']))}</td>"
+            f"<td>{'' if row['score'] is None else row['score']}</td>"
+            f"<td>{escape(str(row['confidence'] or ''))}</td>"
             f"<td>{escape(str(row['priority_status']))}</td>"
             f"<td>{'' if row['strength'] is None else row['strength']}</td>"
             f"<td>{escape(str(row['uncertainty']))}</td>"
             f"<td>{'' if row['turn'] is None else row['turn']}</td>"
             f"<td>{escape(str(row['quote'] or ''))}</td>"
+            f"<td>{escape(str(row['missing'] or ''))}</td>"
             "</tr>"
         )
     reviews = []
@@ -192,7 +241,7 @@ th {{ background: #f1f5f9; }}
 <li><strong>Contradictions:</strong> {report.contradictions}</li>
 </ul>
 <h2>Rubric evidence</h2>
-<table><thead><tr><th>Node</th><th>Priority</th><th>Status</th><th>Priority status</th><th>Strength</th><th>Uncertainty</th><th>Turn</th><th>Candidate quote</th></tr></thead>
+<table><thead><tr><th>Node</th><th>Priority</th><th>Status</th><th>Score (0-4)</th><th>Confidence</th><th>Priority status</th><th>Strength</th><th>Uncertainty</th><th>Turn</th><th>Candidate quote</th><th>Missing</th></tr></thead>
 <tbody>{''.join(rows)}</tbody></table>
 <h2>Red flags</h2>
 <table><thead><tr><th>Severity</th><th>Code</th><th>Node</th><th>Message</th><th>Turn</th></tr></thead>
@@ -225,7 +274,12 @@ def render_csv(report: SessionReport, summary: SessionSummary) -> str:
             "priority",
             "priority_weight",
             "priority_status",
+            "score",
+            "confidence",
+            "graded_by",
+            "missing",
             "transcript_turn",
+            "question",
             "candidate_quote",
             "model_note",
             "human_decision",
@@ -249,7 +303,12 @@ def render_csv(report: SessionReport, summary: SessionSummary) -> str:
                 row["priority"],
                 row["priority_weight"],
                 row["priority_status"],
+                row["score"],
+                row["confidence"],
+                row["graded_by"],
+                row["missing"],
                 row["turn"],
+                row["question"],
                 row["quote"],
                 row["model_note"],
                 row["human_decision"],

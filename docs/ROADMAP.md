@@ -117,6 +117,8 @@ deliberately not duplicated here; interview intelligence stays here.
 
 ### S1 — Turn-policy execution (P0, S)
 
+> **Status 2026-12-07: done.** `turn_policy.py` applies every action; see `docs/SCORING.md`.
+
 `AgentTurnDecision.next_action` (probe / clarify / challenge / move_on /
 simulate / conclude) is produced and normalized but **never consumed by
 business code** — only `is_complete` and `question_text` are
@@ -128,6 +130,8 @@ fail closed to probe. Tests: each action's turn behavior + unknown enum
 closed + conclude honors `PYINTERVIEWBOT_MAX_TURNS`.
 
 ### S2 — Follow-up probe governor (P0, S)
+
+> **Status 2026-12-07: done.** Consecutive follow-ups are capped (`PYINTERVIEWBOT_MAX_FOLLOW_UPS`) and persisted in `turn_actions` with the parent turn. The recruiter override flag for `challenge` is not built.
 
 Competing practice-verified pattern (P11): weak answers trigger exactly one
 probing follow-up, **capped per question**, with a `followUpsOf` provenance
@@ -157,6 +161,8 @@ follow-up rules — honest caps, no fabricated rubrics.
 
 ### S4 — Question dedup + diversity gate (P1, S)
 
+> **Status 2026-12-07: partial.** Exact (normalized) repeats within a session are replaced by the next unasked bank question. N-gram similarity and cross-session bank lint are not built.
+
 P13 pattern: fingerprint store (exact hash + light n-gram overlap) preventing
 repeated questions across turns/builtin banks. We rebuild per-turn from fixed
 bank order so repeats surface once a candidate stalls. Implement
@@ -166,6 +172,8 @@ specifying similarity ceiling. Tests: repeated emerge only under normal
 rotation; forced repeat when bank exhausted (honest, capped, flagged).
 
 ### S5 — Grading method attribution + confidence bands (P1, M)
+
+> **Status 2026-12-07: done, extended.** Grading now runs in a separate grader call with anchored 0-4 scores, per-node confidence, missing-information notes and `graded_by`; reports add per-question scores.
 
 P14 pattern (review-quality auditing): every evidence update records *how*
 it was judged — `graded_by: agent_decision | llm_rescore | heuristic` — and

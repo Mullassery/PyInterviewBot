@@ -77,6 +77,10 @@ class TurnContext:
     force_conclude: bool = False
     latest_answer: str = ""
     history: tuple[tuple[str, str], ...] = ()
+    # "interview": choose the next question. "score": grade only the latest
+    # answer against the fixed rubric; question_text is ignored by callers.
+    purpose: str = "interview"
+    latest_question: str = ""
 
 
 @runtime_checkable

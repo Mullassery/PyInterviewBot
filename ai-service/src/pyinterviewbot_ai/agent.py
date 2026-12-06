@@ -7,13 +7,14 @@ decisions.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import secrets
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
-from . import db
+from . import db, scoring, turn_policy
 from . import workflow_routing as routing
 from .auth import hash_session_token
 from .compliance import (
@@ -23,9 +24,9 @@ from .compliance import (
     load_policy,
 )
 from .evidence import EvidenceGraphState
-from .models import TurnResponse
+from .models import TurnAction, TurnResponse
 from .providers import EvidenceNodeSpec, TurnContext, get_language_model
-from .resume import seed_claim
+from .resume import claim_for_session
 from .templates import (
     DEFAULT_TEMPLATE_ID,
     RAG_SYSTEM_PROMPT,
@@ -89,6 +90,14 @@ def _max_turns(template: InterviewTemplate) -> int:
 
 
 def _opening_prompt(claim_text: str, template: InterviewTemplate) -> str:
+    if not claim_text:
+        return (
+            f"This is the very first turn for a {template.role} interview focused on "
+            f"{template.description}. No resume claim is available, so do not reference one. "
+            "Open warmly and ask the candidate to walk you through recent work they personally "
+            "owned that is most relevant to this area. Leave evidence_updates empty and "
+            "is_complete false."
+        )
     if template.id == DEFAULT_TEMPLATE_ID:
         return (
             f'The candidate\'s resume includes this claim: "{claim_text}"\n\n'
@@ -105,12 +114,30 @@ def _opening_prompt(claim_text: str, template: InterviewTemplate) -> str:
     )
 
 
+NEXT_ACTION_GUIDE = (
+    "Choose next_action deliberately:\n"
+    "- probe: go deeper on the same topic because the answer lacked specifics.\n"
+    "- clarify: the answer was ambiguous; ask what they meant.\n"
+    "- challenge: test a claim with a scenario or counter-point.\n"
+    "- move_on: this topic has enough evidence; ask about a different rubric area.\n"
+    "- simulate: pose a realistic job scenario for a rubric area not yet covered.\n"
+    "- conclude: every rubric area has evidence or time is up; close warmly.\n"
+    "Follow-ups on one topic are capped, so move on once a topic is clearly covered."
+)
+
+SEPARATE_SCORING_NOTE = (
+    "An independent evaluator grades answers; leave evidence_updates empty and focus only "
+    "on choosing next_action and the next question."
+)
+
+
 def _turn_prompt(
     claim_text: str,
     graph: EvidenceGraphState,
     history: list[tuple[str, str]],
     latest_answer: str,
     force_conclude: bool,
+    separate_scoring: bool = False,
 ) -> str:
     transcript = "\n".join(
         f"{'Interviewer' if s == 'ai' else 'Candidate'}: {t}" for s, t in history
@@ -123,12 +150,23 @@ def _turn_prompt(
         if force_conclude
         else ""
     )
+    claim_line = (
+        f'Resume claim under discussion: "{claim_text}"'
+        if claim_text
+        else "No resume claim is available; ground questions in what the candidate has said."
+    )
+    task = (
+        SEPARATE_SCORING_NOTE
+        if separate_scoring
+        else "Decide evidence_updates from that answer, then produce your next question per the "
+        "rules."
+    )
     return (
-        f'Resume claim under discussion: "{claim_text}"\n\n'
+        f"{claim_line}\n\n"
         f"Evidence gathered so far:\n{graph.summary_for_prompt()}\n\n"
         f"Conversation so far:\n{transcript}\n\n"
         f"Candidate's latest answer: \"{latest_answer}\"\n\n"
-        "Decide evidence_updates from that answer, then produce your next question per the rules."
+        f"{task}\n\n{NEXT_ACTION_GUIDE}"
         f"{closing_instruction}"
     )
 
@@ -177,6 +215,9 @@ async def start_session(
     owner_subject: str,
     allow_cross_tenant: bool = False,
     source: str = "api",
+    resume_text: str | None = None,
+    resume_claim: str | None = None,
+    allow_demo_seed: bool = True,
 ) -> SessionStartResult:
     route = None
     if workflow_id is not None:
@@ -203,7 +244,12 @@ async def start_session(
             raise
     template = route.template if route is not None else get_template(template_id)
     session_id = uuid4()
-    claim = seed_claim(template.competency)
+    claim, claim_source = claim_for_session(
+        template.competency,
+        resume_claim=resume_claim,
+        resume_text=resume_text,
+        allow_demo_seed=allow_demo_seed,
+    )
     session_token = secrets.token_urlsafe(32)
     await db.create_session(
         session_id,
@@ -219,6 +265,7 @@ async def start_session(
         ),
         owner_subject=owner_subject,
         audit_source=source,
+        resume_claim_source=claim_source,
     )
     if route is not None:
         logger.info(
@@ -246,6 +293,9 @@ async def start_session(
         await load_policy(owner_subject),
     )
     await db.append_transcript(session_id, 0, "ai", opening)
+    await db.record_turn_action(
+        session_id, TurnAction(turn_number=0, requested_action="open", applied_action="open")
+    )
     await db.set_turn_count(session_id, 0)
 
     return SessionStartResult(
@@ -278,10 +328,15 @@ async def take_turn(session_id: UUID, transcript: str) -> TurnResponse:
     ]
 
     force_conclude = turn_number >= _max_turns(template)
+    mode = scoring.scoring_mode()
+    separate = mode == "separate"
+    last_question = next((t for s, t in reversed(history) if s == "ai"), "")
+    earlier_answers = [t for s, t in history if s == "candidate"]
+
     planner = get_language_model()
-    decision = await planner.decide(
+    interviewer_call = planner.decide(
         template.system_prompt,
-        _turn_prompt(claim_text, graph, history, transcript, force_conclude),
+        _turn_prompt(claim_text, graph, history, transcript, force_conclude, separate),
         _context(
             template,
             graph,
@@ -291,11 +346,31 @@ async def take_turn(session_id: UUID, transcript: str) -> TurnResponse:
             force_conclude,
         ),
     )
+    if separate:
+        decision, outcome = await asyncio.gather(
+            interviewer_call,
+            scoring.score_answer(
+                template,
+                graph,
+                question=last_question,
+                answer=transcript,
+                earlier_answers=earlier_answers,
+                turn_number=turn_number,
+            ),
+        )
+    else:
+        decision = await interviewer_call
+        outcome = scoring.ScoringOutcome(
+            updates=scoring.normalize_updates(
+                decision.evidence_updates,
+                {node.id for node in template.nodes},
+                graded_by="interviewer_inline",
+                grader_model=planner.capabilities().name,
+            )
+        )
 
-    valid_nodes = {node.id for node in template.nodes}
-    for update in decision.evidence_updates:
-        if update.node not in valid_nodes:
-            continue
+    for scored in outcome.updates:
+        update = scored.update
         graph.apply(update.node, update.status, update.note)
         await db.record_evidence(
             session_id,
@@ -304,25 +379,52 @@ async def take_turn(session_id: UUID, transcript: str) -> TurnResponse:
             update.note,
             turn_number,
             competency=template.competency,
+            score=update.score,
+            confidence=update.confidence,
+            missing=update.missing,
+            graded_by=scored.graded_by,
+            grader_model=scored.grader_model,
         )
 
-    is_complete = decision.is_complete or force_conclude
-    ai_text = decision.question_text.strip()
-    if not ai_text:
-        ai_text = (
+    proposed = decision.question_text.strip()
+    if not proposed:
+        proposed = (
             FALLBACK_CLOSING_REMARK
-            if is_complete
+            if decision.is_complete or force_conclude
             else "Could you tell me a bit more about that?"
         )
+    governed = turn_policy.govern(
+        requested=decision.next_action,
+        model_complete=decision.is_complete,
+        question=proposed,
+        turn_number=turn_number,
+        prior_actions=await db.get_turn_actions(session_id),
+        asked_questions=[t for s, t in history if s == "ai"],
+        question_bank=template.question_bank,
+        force_conclude=force_conclude,
+        closing_remark=FALLBACK_CLOSING_REMARK,
+    )
+    is_complete = governed.is_complete
 
     ai_text = _safe_question(
-        ai_text,
+        governed.question,
         template,
         history,
         is_complete,
         await load_policy(row["owner_subject"]),
     )
     await db.append_transcript(session_id, turn_number, "ai", ai_text)
+    await db.record_turn_action(
+        session_id,
+        TurnAction(
+            turn_number=turn_number,
+            requested_action=decision.next_action,
+            applied_action=governed.action,
+            parent_turn=governed.parent_turn,
+            governed_reason=governed.reason,
+            scoring_error=outcome.error,
+        ),
+    )
     await db.set_turn_count(session_id, turn_number)
 
     if is_complete:

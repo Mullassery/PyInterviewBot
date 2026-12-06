@@ -17,7 +17,9 @@ from pathlib import Path
 import numpy as np
 from faster_whisper import WhisperModel
 
-MODEL_SIZE = os.environ.get("WHISPER_MODEL", "small.en")
+from .asr_config import default_whisper_model, whisper_language
+
+MODEL_SIZE = default_whisper_model()
 DEVICE = os.environ.get("WHISPER_DEVICE", "cpu")
 COMPUTE_TYPE = os.environ.get("WHISPER_COMPUTE_TYPE", "int8")
 
@@ -36,31 +38,35 @@ def _pcm16_bytes_to_float32(pcm16: bytes) -> np.ndarray:
     return samples.astype(np.float32) / 32768.0
 
 
-def _transcribe_sync(pcm16_16khz: bytes) -> str:
+def _transcribe_sync(pcm16_16khz: bytes, language: str | None = None) -> str:
+    lang = whisper_language(language, MODEL_SIZE)
     audio = _pcm16_bytes_to_float32(pcm16_16khz)
     if audio.size == 0:
         return ""
-    segments, _info = _get_model().transcribe(audio, language="en", vad_filter=False)
+    segments, _info = _get_model().transcribe(audio, language=lang, vad_filter=False)
     return " ".join(segment.text.strip() for segment in segments).strip()
 
 
-async def transcribe(pcm16_16khz: bytes) -> str:
+async def transcribe(pcm16_16khz: bytes, language: str | None = None) -> str:
     # faster-whisper is synchronous/CPU-bound; keep it off the event loop.
-    return await asyncio.to_thread(_transcribe_sync, pcm16_16khz)
+    return await asyncio.to_thread(_transcribe_sync, pcm16_16khz, language)
 
 
-def _transcribe_media_sync(data: bytes, suffix: str) -> str:
+def _transcribe_media_sync(data: bytes, suffix: str, language: str | None = None) -> str:
+    lang = whisper_language(language, MODEL_SIZE)
     if not data:
         return ""
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as handle:
         handle.write(data)
         path = handle.name
     try:
-        segments, _info = _get_model().transcribe(path, language="en", vad_filter=True)
+        segments, _info = _get_model().transcribe(path, language=lang, vad_filter=True)
         return " ".join(segment.text.strip() for segment in segments).strip()
     finally:
         Path(path).unlink(missing_ok=True)
 
 
-async def transcribe_media(data: bytes, suffix: str = ".ogg") -> str:
-    return await asyncio.to_thread(_transcribe_media_sync, data, suffix)
+async def transcribe_media(
+    data: bytes, suffix: str = ".ogg", language: str | None = None
+) -> str:
+    return await asyncio.to_thread(_transcribe_media_sync, data, suffix, language)

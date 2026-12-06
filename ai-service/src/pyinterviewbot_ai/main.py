@@ -24,6 +24,7 @@ from . import (
     templates,
     workflow_routing,
 )
+from .asr_config import AsrLanguageError, asr_language
 from .auth import Principal, hash_session_token, require_auth, require_tenant_auth
 from .authz import authorized_session
 from .models import (
@@ -149,6 +150,9 @@ async def create_session(
             req.workflow_id,
             owner_subject=principal.subject,
             allow_cross_tenant=principal.has_role("admin"),
+            resume_text=req.resume_text,
+            resume_claim=req.resume_claim,
+            allow_demo_seed=req.resume_seed,
         )
     except workflow_routing.WorkflowRoutingError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -275,6 +279,7 @@ async def summary(
         session_id=session_id,
         template_id=row["template_id"] or "rag_architect",
         resume_claim=row["resume_claim"],
+        resume_claim_source=row["resume_claim_source"] or "demo_seed",
         is_complete=bool(row["is_complete"]),
         transcript=await db.get_transcript(session_id),
         evidence=await db.get_evidence(session_id),
@@ -299,6 +304,8 @@ async def session_report(
         reviews=await db.get_reviews(session_id),
         priorities=await db.get_session_priorities(session_id),
         is_complete=bool(row["is_complete"]),
+        turn_actions=await db.get_turn_actions(session_id),
+        resume_claim_source=row["resume_claim_source"],
     )
 
 
@@ -329,11 +336,14 @@ async def export_report(
         reviews=await db.get_reviews(session_id),
         priorities=await db.get_session_priorities(session_id),
         is_complete=bool(row["is_complete"]),
+        turn_actions=await db.get_turn_actions(session_id),
+        resume_claim_source=row["resume_claim_source"],
     )
     summary = SessionSummary(
         session_id=session_id,
         template_id=row["template_id"] or "rag_architect",
         resume_claim=row["resume_claim"],
+        resume_claim_source=row["resume_claim_source"] or "demo_seed",
         is_complete=bool(row["is_complete"]),
         transcript=transcript,
         evidence=evidence,
@@ -582,14 +592,21 @@ async def parse_document(req: dict) -> dict:
     response_model=TranscribeResponse,
     dependencies=[Depends(require_auth)],
 )
-async def transcribe(request: Request) -> TranscribeResponse:
+async def transcribe(
+    request: Request,
+    language: str | None = Query(default=None, max_length=8, pattern=r"^[A-Za-z-]+$"),
+) -> TranscribeResponse:
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > MAX_AUDIO_BYTES:
         raise HTTPException(status_code=413, detail="audio payload too large")
     pcm16 = await request.body()
     if len(pcm16) > MAX_AUDIO_BYTES:
         raise HTTPException(status_code=413, detail="audio payload too large")
-    text = await providers.get_asr().transcribe(pcm16)
+    lang = (language or asr_language()).lower()
+    try:
+        text = await providers.get_asr().transcribe(pcm16, language=lang)
+    except AsrLanguageError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return TranscribeResponse(transcript=text.text)
 
 

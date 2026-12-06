@@ -226,12 +226,18 @@ def _resume_claims(resume_text: str, skills: Iterable[str]) -> list[str]:
     return claims
 
 
+def extract_resume_claims(resume_text: str, skills: Iterable[str]) -> list[str]:
+    """Public wrapper: one claim sentence per skill the resume mentions."""
+    return _resume_claims(resume_text, skills)
+
+
 __all__ = [
     "Competency",
     "ParsedDocument",
     "Rubric",
     "build_rubric",
     "detect_skills",
+    "extract_resume_claims",
     "extract_text",
     "parse_document",
 ]
