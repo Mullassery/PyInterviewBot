@@ -14,7 +14,7 @@ import secrets
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
-from . import db, scoring, turn_policy
+from . import db, pipeline, scoring, turn_policy, webhooks
 from . import workflow_routing as routing
 from .auth import hash_session_token
 from .compliance import (
@@ -54,6 +54,7 @@ class SessionStartResult:
     workflow_id: UUID | None
     workflow_version: int | None
     workflow_deployment_id: str | None
+    candidate_token: str | None = None
 
 
 def _safe_question(
@@ -251,6 +252,7 @@ async def start_session(
         allow_demo_seed=allow_demo_seed,
     )
     session_token = secrets.token_urlsafe(32)
+    candidate_token = secrets.token_urlsafe(32)
     await db.create_session(
         session_id,
         claim,
@@ -266,6 +268,7 @@ async def start_session(
         owner_subject=owner_subject,
         audit_source=source,
         resume_claim_source=claim_source,
+        candidate_token_hash=hash_session_token(candidate_token),
     )
     if route is not None:
         logger.info(
@@ -297,6 +300,11 @@ async def start_session(
         session_id, TurnAction(turn_number=0, requested_action="open", applied_action="open")
     )
     await db.set_turn_count(session_id, 0)
+    row = await db.get_session_row(session_id)
+    if row is not None:
+        await webhooks.emit_safely(
+            owner_subject, "session.started", webhooks.session_payload(row, source=source)
+        )
 
     return SessionStartResult(
         session_id=session_id,
@@ -306,6 +314,21 @@ async def start_session(
         workflow_id=route.workflow_id if route is not None else None,
         workflow_version=route.version if route is not None else None,
         workflow_deployment_id=route.deployment_id if route is not None else None,
+        candidate_token=candidate_token,
+    )
+
+
+async def _on_complete(session_id: UUID) -> None:
+    row = await db.get_session_row(session_id)
+    if row is None:
+        return
+    try:
+        await pipeline.change_stage(session_id, row, "completed", actor="system", system=True)
+    except pipeline.StageError:
+        logger.info("session %s completed from stage %s", session_id, row["pipeline_stage"])
+    row = await db.get_session_row(session_id)
+    await webhooks.emit_safely(
+        row["owner_subject"], "session.completed", webhooks.session_payload(row)
     )
 
 
@@ -429,5 +452,6 @@ async def take_turn(session_id: UUID, transcript: str) -> TurnResponse:
 
     if is_complete:
         await db.mark_complete(session_id)
+        await _on_complete(session_id)
 
     return TurnResponse(ai_text=ai_text, is_complete=is_complete)

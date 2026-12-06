@@ -14,7 +14,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .templates import get_template
+from .coding_tasks import CodingTask
+from .templates import InterviewTemplate, get_template
 
 WORKFLOW_SCHEMA_VERSION = 1
 ProviderCapability = Literal["llm", "asr", "tts"]
@@ -41,6 +42,9 @@ class TemplateSnapshot(_StrictModel):
     max_turns: int = Field(ge=1)
     system_prompt: str
     evaluation_notes: str
+    # Omitted from the canonical payload when empty, so artifacts hashed
+    # before coding tasks existed still verify.
+    coding_tasks: tuple[CodingTask, ...] = ()
 
 
 class RuntimeRequirements(_StrictModel):
@@ -60,6 +64,9 @@ class WorkflowDraft(_StrictModel):
     template_id: str = Field(min_length=1, max_length=120)
     runtime: RuntimeRequirements = Field(default_factory=RuntimeRequirements)
     security: SecurityPolicy = Field(default_factory=SecurityPolicy)
+    # A generated (for example JD-derived) template carried by the draft
+    # itself. Its id must equal template_id; built-in ids are not allowed.
+    custom_template: TemplateSnapshot | None = None
 
 
 class WorkflowArtifact(_StrictModel):
@@ -81,8 +88,7 @@ class WorkflowArtifact(_StrictModel):
         )
 
 
-def _template_snapshot(template_id: str) -> TemplateSnapshot:
-    template = get_template(template_id)
+def snapshot_from_template(template: InterviewTemplate) -> TemplateSnapshot:
     return TemplateSnapshot(
         id=template.id,
         version=template.version,
@@ -98,12 +104,19 @@ def _template_snapshot(template_id: str) -> TemplateSnapshot:
         max_turns=template.max_turns,
         system_prompt=template.system_prompt,
         evaluation_notes=template.evaluation_notes,
+        coding_tasks=template.coding_tasks,
     )
+
+
+def _template_snapshot(template_id: str) -> TemplateSnapshot:
+    return snapshot_from_template(get_template(template_id))
 
 
 def canonical_payload(artifact: WorkflowArtifact) -> dict:
     payload = artifact.model_dump(mode="json")
     payload["content_hash"] = None
+    if not payload["interview_template"].get("coding_tasks"):
+        payload["interview_template"].pop("coding_tasks", None)
     return payload
 
 
@@ -133,7 +146,7 @@ def build_artifact(
         owner_subject=owner_subject,
         name=draft.name,
         description=draft.description,
-        interview_template=_template_snapshot(draft.template_id),
+        interview_template=draft.custom_template or _template_snapshot(draft.template_id),
         runtime=draft.runtime,
         security=draft.security,
     )
@@ -157,4 +170,5 @@ __all__ = [
     "canonical_json",
     "canonical_payload",
     "content_hash_for",
+    "snapshot_from_template",
 ]

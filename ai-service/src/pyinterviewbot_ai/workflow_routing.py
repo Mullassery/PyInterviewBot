@@ -58,6 +58,7 @@ def _template_from_snapshot(snapshot: TemplateSnapshot) -> InterviewTemplate:
         system_prompt=snapshot.system_prompt,
         evaluation_notes=snapshot.evaluation_notes,
         version=snapshot.version,
+        coding_tasks=snapshot.coding_tasks,
     )
 
 

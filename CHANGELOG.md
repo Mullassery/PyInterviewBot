@@ -6,6 +6,35 @@ pre-1.0 and does not yet follow Semantic Versioning strictly.
 
 ## [Unreleased]
 
+### Added (assessments, integrity and recruiting workflow)
+
+- Coding exercises: Python and SQL tasks on `backend_engineer` and
+  `data_engineer` with visible and hidden tests. Submissions run in a
+  sandboxed runner (`PYINTERVIEWBOT_CODE_RUNNER=docker|subprocess`, disabled by
+  default) and record rubric evidence with `graded_by = "code_tests"`.
+- A per-session candidate token (`X-Candidate-Token`), returned by
+  `POST /sessions` and forwarded by the gateway, scopes candidate calls
+  (consent, integrity events, code submissions) away from recruiter data.
+- Integrity signals: consent-gated browser events (tab switches, large pastes,
+  extra displays, leaving full screen), identity-check records from an
+  external provider, and shared-answer detection across a tenant's sessions.
+  Signals cite their events and are for human review only.
+- Pipeline stages with validated transitions and history; only a person can
+  set decision stages. ATS identifiers can be linked to a session.
+- Signed outbound webhooks (`X-PyInterviewBot-Signature`) with an outbox,
+  retries with backoff, and SSRF checks on target URLs.
+- `POST /screening/resume` lists matched and missing must-haves and the claims
+  worth probing, without a score; `POST /templates/drafts/from-jd` drafts a
+  workflow template from a job description.
+- Candidate client: optional monitoring consent, coding panel. Recruiter view:
+  competency scores, coding results, integrity summary, stage selector.
+
+### Changed
+
+- The Ollama grader runs at temperature 0 and with thinking off
+  (`OLLAMA_THINK`), and an empty model reply is an error rather than a blank
+  decision.
+
 ### Added (independent scoring and turn policy)
 
 - Answers are graded by a separate rubric call (`scoring.py`) that runs

@@ -72,7 +72,9 @@ class LocalLanguageModel:
         user_prompt: str,
         context: TurnContext,
     ) -> AgentTurnDecision:
-        return await llm.decide_turn(system_prompt, user_prompt)
+        # The grader runs at temperature 0 so repeat grading is stable.
+        temperature = 0.0 if context.purpose == "score" else 0.4
+        return await llm.decide_turn(system_prompt, user_prompt, temperature=temperature)
 
 
 __all__ = [

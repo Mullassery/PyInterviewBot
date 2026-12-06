@@ -6,18 +6,61 @@
 const AI_SERVICE_URL = (import.meta as any).env?.VITE_AI_SERVICE_URL ?? "http://127.0.0.1:8000";
 const API_KEY_STORAGE = "pyinterviewbot.apiKey";
 
-async function apiFetch(path: string): Promise<Response> {
-  let key = sessionStorage.getItem(API_KEY_STORAGE);
-  let response = await fetch(`${AI_SERVICE_URL}${path}`, {
-    headers: key ? { "X-API-Key": key } : {},
+async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const withKey = (key: string | null): RequestInit => ({
+    ...init,
+    headers: {
+      ...(init.body ? { "content-type": "application/json" } : {}),
+      ...(key ? { "X-API-Key": key } : {}),
+    },
   });
+  let key = sessionStorage.getItem(API_KEY_STORAGE);
+  const response = await fetch(`${AI_SERVICE_URL}${path}`, withKey(key));
   if (response.status !== 401 && response.status !== 403) return response;
 
   sessionStorage.removeItem(API_KEY_STORAGE);
   key = window.prompt("AI service tenant API key")?.trim() || "";
   if (!key) return response;
   sessionStorage.setItem(API_KEY_STORAGE, key);
-  return fetch(`${AI_SERVICE_URL}${path}`, { headers: { "X-API-Key": key } });
+  return fetch(`${AI_SERVICE_URL}${path}`, withKey(key));
+}
+
+interface NodeAssessment {
+  node: string;
+  description: string;
+  status: string;
+  score: number | null;
+  confidence: string | null;
+  missing_information: string[];
+  priority: string;
+}
+
+interface Report {
+  node_assessments: NodeAssessment[];
+  red_flags: { code: string; severity: string; message: string; source: string }[];
+  coding_results: {
+    title: string;
+    language: string;
+    attempts: number;
+    passed: number;
+    total: number;
+    hidden_passed: number;
+    hidden_total: number;
+  }[];
+  integrity: {
+    monitoring_consented: boolean | null;
+    identity_status: string;
+    risk_level: string;
+    signals: { code: string; severity: string; message: string }[];
+    note: string;
+  } | null;
+  overall_uncertainty: string;
+  evidence_coverage: number;
+}
+
+interface StageInfo {
+  stage: string;
+  allowed_next: string[];
 }
 
 interface SessionListItem {
@@ -104,11 +147,17 @@ async function loadSummary(sessionId: string): Promise<void> {
     return;
   }
   const summary: SessionSummary = await res.json();
+  const [reportRes, stageRes] = await Promise.all([
+    apiFetch(`/sessions/${sessionId}/report`),
+    apiFetch(`/sessions/${sessionId}/stage`),
+  ]);
+  const report: Report | null = reportRes.ok ? await reportRes.json() : null;
+  const stage: StageInfo | null = stageRes.ok ? await stageRes.json() : null;
 
   const evidenceRows = summary.evidence
     .map(
       (e) =>
-        `<tr><td>${escapeHtml(e.node)}</td><td>${statusBadge(e.status)}</td><td>${escapeHtml(e.note)}</td><td>turn ${e.turn_number}</td></tr>`,
+        `<tr><td>${escapeHtml(e.node)}</td><td>${statusBadge(e.status)}</td><td>${escapeHtml(e.note)}</td><td>${e.turn_number < 0 ? "coding test" : `turn ${e.turn_number}`}</td></tr>`,
     )
     .join("");
 
@@ -120,10 +169,12 @@ async function loadSummary(sessionId: string): Promise<void> {
     .join("");
 
   detail.innerHTML = `
-    <p class="hint"><strong>Resume claim:</strong> ${escapeHtml(summary.resume_claim)}</p>
+    <p class="hint"><strong>Resume claim:</strong> ${escapeHtml(summary.resume_claim || "(none)")}</p>
     <p class="hint"><strong>Status:</strong> ${summary.is_complete ? "Complete" : "In progress"}</p>
+    ${stage ? renderStage(stage) : ""}
+    ${report ? renderReport(report) : ""}
 
-    <h2 style="font-size:1rem;margin-top:24px">Evidence — RAG Architecture</h2>
+    <h2 style="font-size:1rem;margin-top:24px">Evidence log</h2>
     <table style="width:100%;border-collapse:collapse;font-size:0.9rem">
       <thead><tr><th align="left">Node</th><th align="left">Status</th><th align="left">Note</th><th align="left">Turn</th></tr></thead>
       <tbody>${evidenceRows || '<tr><td colspan="4">No evidence recorded yet.</td></tr>'}</tbody>
@@ -132,6 +183,71 @@ async function loadSummary(sessionId: string): Promise<void> {
     <h2 style="font-size:1rem;margin-top:24px">Transcript</h2>
     <div style="font-size:0.9rem;line-height:1.6">${transcriptRows}</div>
   `;
+
+  const stageSelect = document.getElementById("rv-stage") as HTMLSelectElement | null;
+  const stageButton = document.getElementById("rv-stage-btn") as HTMLButtonElement | null;
+  stageButton?.addEventListener("click", async () => {
+    if (!stageSelect?.value) return;
+    const note = (document.getElementById("rv-stage-note") as HTMLInputElement | null)?.value ?? "";
+    const result = await apiFetch(`/sessions/${sessionId}/stage`, {
+      method: "PUT",
+      body: JSON.stringify({ stage: stageSelect.value, note }),
+    });
+    if (!result.ok) window.alert((await result.json()).detail ?? "Could not change stage.");
+    await loadSummary(sessionId);
+  });
+}
+
+function renderStage(stage: StageInfo): string {
+  const options = stage.allowed_next
+    .map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`)
+    .join("");
+  return `<p class="hint"><strong>Pipeline stage:</strong> ${escapeHtml(stage.stage)}
+    ${options ? `<select id="rv-stage"><option value="">Move to…</option>${options}</select>
+    <input id="rv-stage-note" type="text" maxlength="500" placeholder="Reason (optional)" aria-label="Reason for stage change" />
+    <button id="rv-stage-btn" class="secondary" style="padding:4px 10px">Apply</button>` : ""}
+    <br/>Hiring decisions are made here by a person; the system never rejects or advances a candidate.</p>`;
+}
+
+function renderReport(report: Report): string {
+  const nodes = report.node_assessments
+    .map(
+      (n) =>
+        `<tr><td>${escapeHtml(n.node)}</td><td>${statusBadge(n.status)}</td>` +
+        `<td>${n.score === null ? "—" : `${n.score}/4`}</td><td>${escapeHtml(n.confidence ?? "—")}</td>` +
+        `<td>${escapeHtml(n.missing_information.join("; ") || "—")}</td></tr>`,
+    )
+    .join("");
+  const coding = report.coding_results
+    .map(
+      (c) =>
+        `<li>${escapeHtml(c.title)} (${escapeHtml(c.language)}): ` +
+        (c.attempts
+          ? `${c.passed}/${c.total} tests (hidden ${c.hidden_passed}/${c.hidden_total}), ${c.attempts} attempt(s)`
+          : "not attempted") +
+        `</li>`,
+    )
+    .join("");
+  const integrity = report.integrity;
+  const signals = (integrity?.signals ?? [])
+    .map((s) => `<li><strong>${escapeHtml(s.severity)}</strong>: ${escapeHtml(s.message)}</li>`)
+    .join("");
+  return `
+    <h2 style="font-size:1rem;margin-top:24px">Competency scores</h2>
+    <p class="hint">Coverage ${(report.evidence_coverage * 100).toFixed(0)}% · uncertainty ${escapeHtml(report.overall_uncertainty)}</p>
+    <table style="width:100%;border-collapse:collapse;font-size:0.9rem">
+      <thead><tr><th align="left">Node</th><th align="left">Status</th><th align="left">Score</th><th align="left">Confidence</th><th align="left">Missing</th></tr></thead>
+      <tbody>${nodes}</tbody>
+    </table>
+    ${coding ? `<h2 style="font-size:1rem;margin-top:24px">Coding</h2><ul class="hint">${coding}</ul>` : ""}
+    ${
+      integrity
+        ? `<h2 style="font-size:1rem;margin-top:24px">Integrity — ${escapeHtml(integrity.risk_level)}</h2>
+           <p class="hint">Monitoring consent: ${integrity.monitoring_consented === null ? "not asked" : integrity.monitoring_consented ? "given" : "declined"} ·
+           identity: ${escapeHtml(integrity.identity_status)}. ${escapeHtml(integrity.note)}</p>
+           ${signals ? `<ul class="hint">${signals}</ul>` : ""}`
+        : ""
+    }`;
 }
 
 function statusBadge(status: string): string {

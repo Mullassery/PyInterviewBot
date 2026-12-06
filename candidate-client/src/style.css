@@ -144,3 +144,37 @@ p.hint {
   padding: 0.5rem;
   border-radius: 0.4rem;
 }
+
+.coding {
+  max-width: 760px;
+  margin-top: 24px;
+  text-align: left;
+}
+
+.coding-task h2 {
+  font-size: 1.05rem;
+  margin-top: 20px;
+}
+
+.coding-task textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9rem;
+  padding: 10px;
+  border-radius: 6px;
+  margin: 8px 0;
+}
+
+.coding-task pre {
+  white-space: pre-wrap;
+  font-size: 0.8rem;
+}
+
+.coding-task .pass {
+  color: #4caf50;
+}
+
+.coding-task .fail {
+  color: #e53935;
+}

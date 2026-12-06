@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import workflow_lifecycle as lifecycle
 from . import workflow_store as store
 from .auth import Principal, require_auth
-from .templates import get_template
+from .templates import TEMPLATES, get_template
 from .workflow_models import RuntimeRequirements, SecurityPolicy, WorkflowDraft
 
 router = APIRouter(prefix="/workflows", tags=["workflows"])
@@ -176,6 +176,35 @@ async def _owned_workflow(workflow_id: UUID, principal: Principal) -> store.Work
     return record
 
 
+def _validate_draft_template(draft: WorkflowDraft) -> None:
+    custom = draft.custom_template
+    if custom is None:
+        try:
+            get_template(draft.template_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return
+    if custom.id != draft.template_id:
+        raise HTTPException(
+            status_code=400, detail="custom_template.id must equal template_id"
+        )
+    if custom.id in TEMPLATES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"custom template id '{custom.id}' collides with a built-in template",
+        )
+    nodes = {node.id for node in custom.nodes}
+    if not nodes or not custom.question_bank:
+        raise HTTPException(
+            status_code=400, detail="custom template needs nodes and a question bank"
+        )
+    stray = [task.id for task in custom.coding_tasks if task.node not in nodes]
+    if stray:
+        raise HTTPException(
+            status_code=400, detail=f"coding tasks reference unknown nodes: {stray}"
+        )
+
+
 @router.post("")
 async def create_workflow(
     draft: WorkflowDraft,
@@ -185,10 +214,7 @@ async def create_workflow(
     name = draft.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="name must not be blank")
-    try:
-        get_template(draft.template_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _validate_draft_template(draft)
     normalized = draft.model_copy(update={"name": name})
     try:
         record = await store.create_workflow(
@@ -228,13 +254,9 @@ async def update_workflow(
         changes["name"] = changes["name"].strip()
         if not changes["name"]:
             raise HTTPException(status_code=400, detail="name must not be blank")
-    template_id = changes.get("template_id")
-    if template_id is not None:
-        try:
-            get_template(template_id)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
     draft = record.draft.model_copy(update=changes)
+    if "template_id" in changes and changes["template_id"] is not None:
+        _validate_draft_template(draft)
     try:
         updated = await store.update_draft(
             workflow_id, draft=draft, actor=principal.subject

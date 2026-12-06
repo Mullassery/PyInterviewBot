@@ -12,8 +12,10 @@ from collections import Counter
 from uuid import UUID
 
 from .models import (
+    CodingResultSummary,
     EvidenceCitation,
     EvidenceRecord,
+    IntegritySummary,
     NodeAssessment,
     PrioritySetting,
     QuestionScore,
@@ -101,7 +103,12 @@ def _assess_node(
             status=record.status,
             transcript_turn=record.turn_number,
             question=_question_for_turn(transcript, record.turn_number),
-            quote=_quote_for_turn(transcript, record.turn_number),
+            quote=(
+                record.note
+                if record.graded_by == "code_tests"
+                else _quote_for_turn(transcript, record.turn_number)
+            ),
+            note_is_model_inference=record.graded_by != "code_tests",
             note=record.note,
             human_decision=latest_decision,
             score=record.score,
@@ -335,6 +342,9 @@ def build_report(
     is_complete: bool | None = None,
     turn_actions: list[TurnAction] | None = None,
     resume_claim_source: str | None = None,
+    coding_results: list[CodingResultSummary] | None = None,
+    integrity: IntegritySummary | None = None,
+    pipeline_stage: str | None = None,
 ) -> SessionReport:
     reviews = reviews or []
     turn_actions = turn_actions or []
@@ -360,6 +370,32 @@ def build_report(
         assessments, transcript, is_complete, turn_actions, resume_claim_source
     )
     grading_methods = Counter(record.graded_by or "unrecorded" for record in evidence)
+    if integrity is not None:
+        red_flags.extend(
+            RedFlag(
+                code=f"integrity_{signal.code}",
+                severity=signal.severity,
+                message=signal.message,
+                evidence_turn=(
+                    signal.evidence.get("turn")
+                    if isinstance(signal.evidence.get("turn"), int)
+                    else None
+                ),
+                source="integrity",
+            )
+            for signal in integrity.signals
+        )
+    for result in coding_results or []:
+        if result.attempts == 0:
+            red_flags.append(
+                RedFlag(
+                    code="coding_task_not_attempted",
+                    severity="low",
+                    node=result.node,
+                    message=f"The coding task '{result.title}' was not attempted.",
+                    source="assessment",
+                )
+            )
 
     return SessionReport(
         session_id=session_id,
@@ -378,6 +414,9 @@ def build_report(
         question_scores=_question_scores(transcript, evidence, turn_actions),
         grading_methods=dict(grading_methods),
         resume_claim_source=resume_claim_source,
+        coding_results=coding_results or [],
+        integrity=integrity,
+        pipeline_stage=pipeline_stage,
         limitations=[
             "Evidence strength is a rubric label, not a hiring recommendation.",
             (
@@ -395,6 +434,10 @@ def build_report(
                 "transcript-based. The native studio recording API is explicit and in-memory."
             ),
             "Red flags are evidence/process signals, not findings of dishonesty or unsuitability.",
+            (
+                "Coding scores reflect automated test results only; code quality, readability "
+                "and approach need a reviewer to read the stored submission."
+            ),
             "A human reviewer must confirm or reject evidence before any employment decision.",
         ],
     )

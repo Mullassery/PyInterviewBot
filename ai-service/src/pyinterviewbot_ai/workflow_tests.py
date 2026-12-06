@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .providers import EvidenceNodeSpec, TurnContext
 from .providers.mock import MockLanguageModel
-from .templates import get_template
+from .templates import TEMPLATES, get_template
 from .workflow_env import EnvironmentBinding
 from .workflow_models import WorkflowArtifact
 
@@ -34,6 +34,21 @@ def _schema_hash(artifact: WorkflowArtifact) -> dict:
 
 def _template_pinning(artifact: WorkflowArtifact) -> dict:
     snapshot = artifact.interview_template
+    if snapshot.id not in TEMPLATES:
+        node_ids = {node.id for node in snapshot.nodes}
+        complete = (
+            bool(snapshot.nodes)
+            and bool(snapshot.question_bank)
+            and bool(snapshot.system_prompt.strip())
+            and all(task.node in node_ids for task in snapshot.coding_tasks)
+        )
+        return _result(
+            "template_pinning",
+            complete,
+            "custom template snapshot is self-contained"
+            if complete
+            else "custom template snapshot is missing nodes, questions or a prompt",
+        )
     try:
         current = get_template(snapshot.id)
     except ValueError:
@@ -48,6 +63,7 @@ def _template_pinning(artifact: WorkflowArtifact) -> dict:
         and snapshot.system_prompt == current.system_prompt
         and snapshot.evaluation_notes == current.evaluation_notes
         and snapshot.question_bank == current.question_bank
+        and snapshot.coding_tasks == current.coding_tasks
         and tuple((node.id, node.description) for node in snapshot.nodes)
         == tuple((node.id, node.description) for node in current.nodes)
     )

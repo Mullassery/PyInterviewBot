@@ -73,6 +73,14 @@ SESSION_COLUMN_MIGRATIONS = (
         "ALTER TABLE sessions ADD COLUMN resume_claim_source TEXT NOT NULL "
         "DEFAULT 'demo_seed'",
     ),
+    (
+        "candidate_token_hash",
+        "ALTER TABLE sessions ADD COLUMN candidate_token_hash TEXT NOT NULL DEFAULT ''",
+    ),
+    ("pipeline_stage", "ALTER TABLE sessions ADD COLUMN pipeline_stage TEXT"),
+    ("ats_system", "ALTER TABLE sessions ADD COLUMN ats_system TEXT"),
+    ("ats_candidate_id", "ALTER TABLE sessions ADD COLUMN ats_candidate_id TEXT"),
+    ("ats_application_id", "ALTER TABLE sessions ADD COLUMN ats_application_id TEXT"),
 )
 
 EVIDENCE_SCORING_COLUMNS = (
@@ -302,6 +310,95 @@ CREATE TABLE IF NOT EXISTS turn_actions (
 
 CREATE INDEX IF NOT EXISTS idx_turn_actions_session
     ON turn_actions(session_id, turn_number);
+
+CREATE TABLE IF NOT EXISTS coding_submissions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    task_id TEXT NOT NULL,
+    node TEXT NOT NULL,
+    language TEXT NOT NULL,
+    code TEXT NOT NULL,
+    passed INTEGER NOT NULL,
+    total INTEGER NOT NULL,
+    hidden_passed INTEGER NOT NULL,
+    hidden_total INTEGER NOT NULL,
+    compile_error TEXT,
+    timed_out INTEGER NOT NULL DEFAULT 0,
+    backend TEXT NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    results_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_coding_submissions_session
+    ON coding_submissions(session_id, task_id, id);
+
+CREATE TABLE IF NOT EXISTS integrity_consent (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id),
+    monitoring INTEGER NOT NULL,
+    consented_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS integrity_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    kind TEXT NOT NULL,
+    detail_json TEXT NOT NULL,
+    client_ts INTEGER,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_integrity_events_session
+    ON integrity_events(session_id, id);
+
+CREATE TABLE IF NOT EXISTS identity_checks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    provider TEXT NOT NULL,
+    status TEXT NOT NULL,
+    reference TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '',
+    recorded_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pipeline_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    from_stage TEXT,
+    to_stage TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS webhook_subscriptions (
+    id TEXT PRIMARY KEY,
+    tenant_subject TEXT NOT NULL,
+    url TEXT NOT NULL,
+    events_json TEXT NOT NULL,
+    secret TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+    id TEXT PRIMARY KEY,
+    subscription_id TEXT NOT NULL REFERENCES webhook_subscriptions(id),
+    tenant_subject TEXT NOT NULL,
+    event TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    status TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TEXT NOT NULL,
+    last_error TEXT,
+    response_status INTEGER,
+    created_at TEXT NOT NULL,
+    delivered_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_due
+    ON webhook_deliveries(status, next_attempt_at);
 
 CREATE TABLE IF NOT EXISTS schema_migrations (
     name TEXT PRIMARY KEY,
@@ -557,6 +654,7 @@ async def create_session(
     owner_subject: str,
     audit_source: str,
     resume_claim_source: str = "demo_seed",
+    candidate_token_hash: str = "",
 ) -> None:
     async with connect() as db:
         now = datetime.now(UTC)
@@ -566,8 +664,8 @@ async def create_session(
             "resume_enabled, resume_window_minutes, resume_deadline, "
             "workflow_id, workflow_version, workflow_content_hash, "
             "workflow_deployment_id, template_snapshot_json, owner_subject, "
-            "resume_claim_source) "
-            "VALUES (?, ?, ?, ?, ?, 1, 1440, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "resume_claim_source, candidate_token_hash, pipeline_stage) "
+            "VALUES (?, ?, ?, ?, ?, 1, 1440, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'in_progress')",
             (
                 str(session_id),
                 now.isoformat(),
@@ -582,6 +680,7 @@ async def create_session(
                 template_snapshot_json,
                 owner_subject,
                 resume_claim_source,
+                candidate_token_hash,
             ),
         )
         details = {
@@ -778,9 +877,18 @@ async def delete_session(
         await db.execute(
             "DELETE FROM evidence WHERE session_id = ?", (str(session_id),)
         )
-        await db.execute(
-            "DELETE FROM turn_actions WHERE session_id = ?", (str(session_id),)
-        )
+        for table in (
+            "turn_actions",
+            "coding_submissions",
+            "integrity_consent",
+            "integrity_events",
+            "identity_checks",
+            "pipeline_history",
+        ):
+            await db.execute(
+                f"DELETE FROM {table} WHERE session_id = ?",
+                (str(session_id),),
+            )
         await db.execute(
             "DELETE FROM transcript_segments WHERE session_id = ?", (str(session_id),)
         )

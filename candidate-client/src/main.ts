@@ -2,6 +2,9 @@ import { Mic } from "./mic";
 import { Player } from "./player";
 import { InterviewSocket, type InterviewState } from "./ws-client";
 import { renderRecruiterView } from "./recruiter";
+import { recordConsent, type CandidateSession } from "./candidate-api";
+import { IntegrityMonitor } from "./integrity";
+import { renderCodingTasks } from "./coding";
 
 const GATEWAY_WS_URL = (import.meta as any).env?.VITE_GATEWAY_WS_URL ?? "ws://127.0.0.1:8787/ws/interview";
 
@@ -32,6 +35,12 @@ function renderCandidateView(root: HTMLElement) {
         Audio is not recorded by this deployment; transcript and evidence are stored
         for the interview and can be deleted.
       </label>
+      <label class="consent">
+        <input type="checkbox" id="monitoring-check" />
+        Optional: I consent to integrity monitoring during this interview — tab switches,
+        window focus, the size (not the content) of pastes, and whether more than one display
+        is connected. No camera, screen recording, keystrokes or clipboard contents are collected.
+      </label>
       <button id="begin-btn" class="secondary" disabled>Begin Interview</button>
     </div>
   `;
@@ -42,6 +51,7 @@ function renderCandidateView(root: HTMLElement) {
   const meterFill = document.getElementById("meter-fill") as HTMLDivElement;
   const deviceSelect = document.getElementById("device-select") as HTMLSelectElement;
   const consentCheck = document.getElementById("consent-check") as HTMLInputElement;
+  const monitoringCheck = document.getElementById("monitoring-check") as HTMLInputElement;
 
   let meterInterval: number | undefined;
   let micTested = false;
@@ -84,11 +94,11 @@ function renderCandidateView(root: HTMLElement) {
   beginBtn.addEventListener("click", () => {
     if (meterInterval) window.clearInterval(meterInterval);
     mic.stop();
-    startInterview(root, deviceSelect.value || undefined);
+    startInterview(root, deviceSelect.value || undefined, monitoringCheck.checked);
   });
 }
 
-function startInterview(root: HTMLElement, deviceId?: string) {
+function startInterview(root: HTMLElement, deviceId?: string, monitoring = false) {
   root.innerHTML = `
     <div class="card">
       <h1>AI Interviewer</h1>
@@ -112,6 +122,27 @@ function startInterview(root: HTMLElement, deviceId?: string) {
   let micStarted = false;
   let startedAt = 0;
   let timerInterval: number | undefined;
+  let candidateSession: CandidateSession | null = null;
+  let monitor: IntegrityMonitor | null = null;
+
+  async function onSession(sessionId: string, token: string) {
+    candidateSession = { sessionId, token };
+    try {
+      await recordConsent(candidateSession, monitoring);
+      if (monitoring) {
+        monitor = new IntegrityMonitor(candidateSession);
+        monitor.start();
+      }
+    } catch {
+      // Consent/monitoring problems must never block the interview itself.
+    }
+  }
+
+  function finish() {
+    monitor?.stop();
+    monitor = null;
+    if (candidateSession) void renderCodingTasks(root, candidateSession);
+  }
 
   function setStatus(state: InterviewState) {
     const labels: Record<InterviewState, string> = {
@@ -159,8 +190,10 @@ function startInterview(root: HTMLElement, deviceId?: string) {
         mic.stop();
         endBtn.textContent = "Done";
         endBtn.disabled = true;
+        finish();
       }
     },
+    onSession: (sessionId, token) => void onSession(sessionId, token),
     onAudio: (pcm16) => player.enqueue(pcm16),
     onInterrupt: () => player.interrupt(),
     onError: (message) => {
@@ -178,5 +211,6 @@ function startInterview(root: HTMLElement, deviceId?: string) {
     socket.close();
     endBtn.textContent = "Ended";
     endBtn.disabled = true;
+    finish();
   });
 }

@@ -23,7 +23,32 @@ ChannelName = Literal[
 ]
 NextAction = Literal["probe", "clarify", "challenge", "move_on", "simulate", "conclude"]
 Confidence = Literal["low", "medium", "high"]
-GradedBy = Literal["independent_scorer", "interviewer_inline"]
+GradedBy = Literal["independent_scorer", "interviewer_inline", "code_tests"]
+PipelineStage = Literal[
+    "invited",
+    "in_progress",
+    "completed",
+    "under_review",
+    "on_hold",
+    "advanced",
+    "rejected",
+    "withdrawn",
+    "hired",
+]
+IntegrityEventKind = Literal[
+    "tab_hidden",
+    "tab_visible",
+    "window_blur",
+    "window_focus",
+    "paste",
+    "copy",
+    "code_paste",
+    "fullscreen_exit",
+    "multiple_displays",
+    "page_reload",
+    "mic_device_change",
+]
+IdentityStatus = Literal["verified", "failed", "pending", "not_performed"]
 ResumeClaimSource = Literal["request_claim", "resume_text", "resume_text_generic", "demo_seed", "none"]
 MAX_RUBRIC_SCORE = 4
 
@@ -52,6 +77,13 @@ class StartSessionResponse(BaseModel):
     workflow_id: UUID | None = None
     workflow_version: int | None = None
     workflow_deployment_id: str | None = None
+    candidate_token: str | None = Field(
+        default=None,
+        description=(
+            "Candidate-scoped token for /candidate/* endpoints (consent, integrity events, "
+            "coding). It cannot drive interview turns or read reports."
+        ),
+    )
 
 
 class TurnRequest(BaseModel):
@@ -212,7 +244,9 @@ class RedFlag(BaseModel):
     message: str
     evidence_turn: int | None = None
     quote: str = ""
-    source: Literal["evidence", "human_review", "session"] = "evidence"
+    source: Literal["evidence", "human_review", "session", "integrity", "assessment"] = (
+        "evidence"
+    )
     requires_human_review: bool = True
 
 
@@ -227,6 +261,41 @@ class QuestionScore(BaseModel):
     follow_up_of: int | None = None
     node_scores: dict[str, int | None] = Field(default_factory=dict)
     scored: bool = True
+
+
+class CodingResultSummary(BaseModel):
+    task_id: str
+    title: str
+    node: str
+    language: str
+    attempts: int = 0
+    passed: int = 0
+    total: int = 0
+    hidden_passed: int = 0
+    hidden_total: int = 0
+    compile_error: str | None = None
+    timed_out: bool = False
+    backend: str | None = None
+    last_submitted_at: str | None = None
+
+
+class IntegritySignal(BaseModel):
+    code: str
+    severity: RedFlagSeverity
+    message: str
+    evidence: dict[str, object] = Field(default_factory=dict)
+
+
+class IntegritySummary(BaseModel):
+    monitoring_consented: bool | None = None
+    identity_status: IdentityStatus = "not_performed"
+    identity_provider: str | None = None
+    event_counts: dict[str, int] = Field(default_factory=dict)
+    signals: list[IntegritySignal] = Field(default_factory=list)
+    risk_level: Literal["none", "low", "medium", "high"] = "none"
+    note: str = (
+        "Integrity signals are prompts for human review, not findings of misconduct."
+    )
 
 
 class SessionReport(BaseModel):
@@ -245,6 +314,9 @@ class SessionReport(BaseModel):
     question_scores: list[QuestionScore] = Field(default_factory=list)
     grading_methods: dict[str, int] = Field(default_factory=dict)
     resume_claim_source: ResumeClaimSource | None = None
+    coding_results: list[CodingResultSummary] = Field(default_factory=list)
+    integrity: IntegritySummary | None = None
+    pipeline_stage: PipelineStage | None = None
     human_review_required: bool = True
     decision_support_only: bool = True
     limitations: list[str] = Field(default_factory=list)
@@ -386,3 +458,59 @@ class InterviewMetadataResponse(BaseModel):
     notes: str | None = None
     created_at: str
     updated_at: str
+
+
+class CodeSubmissionRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=20_000)
+
+
+class ConsentRequest(BaseModel):
+    monitoring: bool
+
+
+class IntegrityEvent(BaseModel):
+    kind: IntegrityEventKind
+    at: int | None = Field(default=None, description="Client epoch milliseconds")
+    chars: int | None = Field(default=None, ge=0, le=10_000_000)
+    duration_ms: int | None = Field(default=None, ge=0, le=86_400_000)
+    count: int | None = Field(default=None, ge=0, le=64)
+
+
+class IntegrityEventBatch(BaseModel):
+    events: list[IntegrityEvent] = Field(min_length=1, max_length=50)
+
+
+class IdentityCheckRequest(BaseModel):
+    provider: str = Field(min_length=1, max_length=80)
+    status: IdentityStatus
+    reference: str = Field(default="", max_length=200)
+    detail: str = Field(default="", max_length=1_000)
+
+
+class StageUpdateRequest(BaseModel):
+    stage: PipelineStage
+    note: str = Field(default="", max_length=1_000)
+
+
+class AtsLinkRequest(BaseModel):
+    system: str = Field(min_length=1, max_length=60)
+    candidate_id: str = Field(default="", max_length=200)
+    application_id: str = Field(default="", max_length=200)
+
+
+class WebhookCreateRequest(BaseModel):
+    url: str = Field(min_length=8, max_length=2_000)
+    events: list[str] = Field(min_length=1, max_length=20)
+
+
+class ResumeScreenRequest(BaseModel):
+    job_description: str = Field(min_length=20, max_length=50_000)
+    resume_text: str = Field(min_length=20, max_length=50_000)
+
+
+class JdTemplateRequest(BaseModel):
+    job_description: str = Field(min_length=20, max_length=50_000)
+    title: str | None = Field(default=None, max_length=160)
+    role: str | None = Field(default=None, max_length=160)
+    create_workflow: bool = False
+    workflow_name: str | None = Field(default=None, max_length=120)

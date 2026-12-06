@@ -187,6 +187,8 @@ mock-regression test pins determinism.
 
 ### S6 — JD → draft template generation (P2, M→L)
 
+> **Status 2026-12-07: partial.** `POST /templates/drafts/from-jd` builds a `jd_<hash>` template snapshot from the JD (one node per detected skill, question bank, matching coding tasks) and saves it as a workflow **draft**; it still needs the existing mandatory suites and human approval to deploy, and cannot shadow a built-in template id. Generation is deterministic keyword matching, not an LLM; see `docs/RECRUITING.md`.
+
 P15 pattern both vetted references implement (one as plain-language
 generation, one as attached-resume/JD pipeline we verified end-to-end as the
 competitor's own fork feature): describe-or-attach a JD; draft a full
@@ -206,6 +208,8 @@ versioning. One small prompt + diff-apply against versions with the same
 policy as S6.
 
 ### S8 — Live-coding + whiteboard artifacts (P3, XXL, defer)
+
+> **Status 2026-12-07: partial.** Async coding exercises (Python and SQL) with visible and hidden tests run in a sandboxed runner and feed rubric evidence (`graded_by = "code_tests"`). Live pair-coding, the whiteboard and code-quality review are not built.
 
 P17/P18 patterns (Monaco canvas, Excalidraw board + rubric-hidden tasks +
 blended heuristic/vision evaluation with confidence-band verdict). Strong
@@ -236,6 +240,10 @@ wording already).
   multi-display detection): meaningful only with identity + consent config
   and a "cheat event" schema; the client-enforcement-only variant is
   spoofable in the reference and needs thought before any investment.
+  **Status 2026-12-07: done as review signals.** Consent-gated browser events,
+  identity-check records from an external provider, and cross-candidate
+  shared-answer detection produce cited signals for human review; nothing is
+  auto-decided. See `docs/RECRUITING.md`.
 - IRT / adaptive question selection: experimental in one reference,
   flag-disabled; keep on hmm list for evidence-tree depth scaling later.
 

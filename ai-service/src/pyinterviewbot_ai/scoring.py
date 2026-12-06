@@ -92,6 +92,9 @@ Rules:
    protected characteristic. Do not guess facts the candidate did not state.
 2. Include a node in evidence_updates only if this answer gave real signal on it. Leave other
    nodes out entirely.
+   Use "contradicted" only when the answer conflicts with one of the earlier candidate
+   statements listed. An evasive answer, a non-answer, or a claim that the situation never
+   happened is "weak", not "contradicted".
 3. For each node: status ("confirmed", "weak" or "contradicted"), score (0-4), a one-sentence
    note quoting or paraphrasing what the candidate said that justifies the score, confidence
    ("high", "medium" or "low") that your score is right, and missing: what a stronger answer

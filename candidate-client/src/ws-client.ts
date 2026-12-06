@@ -14,6 +14,9 @@ export interface WsCallbacks {
   onInterrupt: () => void;
   onError: (message: string) => void;
   onClose: () => void;
+  /// The ai-service session id and a candidate-scoped token (consent,
+  /// integrity events, coding only — it cannot read scores or transcripts).
+  onSession?: (sessionId: string, candidateToken: string) => void;
 }
 
 // The only message shapes the gateway ever sends — notably absent: any
@@ -21,7 +24,8 @@ export interface WsCallbacks {
 type ControlMessage =
   | { type: "state"; state: InterviewState; turn: number; text?: string }
   | { type: "interrupt" }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string }
+  | { type: "session"; session_id: string; candidate_token: string };
 
 export class InterviewSocket {
   private ws: WebSocket;
@@ -36,6 +40,7 @@ export class InterviewSocket {
         if (msg.type === "state") callbacks.onState(msg.state, msg.turn, msg.text);
         else if (msg.type === "interrupt") callbacks.onInterrupt();
         else if (msg.type === "error") callbacks.onError(msg.message);
+        else if (msg.type === "session") callbacks.onSession?.(msg.session_id, msg.candidate_token);
       } else {
         callbacks.onAudio(event.data as ArrayBuffer);
       }

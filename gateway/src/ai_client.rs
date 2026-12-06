@@ -60,6 +60,11 @@ pub struct StartSessionResponse {
     pub question_text: String,
     #[serde(default)]
     pub session_token: Option<String>,
+    /// Candidate-scoped token for ai-service `/candidate/*` routes (consent,
+    /// integrity events, coding). Unlike `session_token` it is safe to hand
+    /// to the browser: it cannot take turns or read reports.
+    #[serde(default)]
+    pub candidate_token: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

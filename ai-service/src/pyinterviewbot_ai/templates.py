@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from .coding_tasks import BACKEND_RETRY_TASK, DATA_QUALITY_SQL_TASK, CodingTask
 from .providers.base import EvidenceNodeSpec
 
 
@@ -25,6 +26,7 @@ class InterviewTemplate:
     system_prompt: str = ""
     evaluation_notes: str = ""
     version: int = 1
+    coding_tasks: tuple[CodingTask, ...] = ()
 
 
 DEFAULT_TEMPLATE_ID = "rag_architect"
@@ -157,6 +159,7 @@ _BUILTINS = [
         ),
         max_turns=6,
         evaluation_notes="Reliability-focused backend template.",
+        coding_tasks=(BACKEND_RETRY_TASK,),
     ),
 
     InterviewTemplate(
@@ -227,6 +230,7 @@ _BUILTINS = [
         ),
         max_turns=6,
         evaluation_notes="Data pipeline and quality template.",
+        coding_tasks=(DATA_QUALITY_SQL_TASK,),
     ),
 ]
 
@@ -255,6 +259,7 @@ def list_templates() -> list[dict[str, str]]:
             "competency": t.competency,
             "description": t.description,
             "max_turns": str(t.max_turns),
+            "coding_tasks": str(len(t.coding_tasks)),
         }
         for t in _BUILTINS
     ]

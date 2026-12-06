@@ -155,6 +155,9 @@ async fn handle_socket(socket: WebSocket, app: AppState) {
 
     let mut session = Session::with_config(start.session_id, app.session_config);
     session.ai_session_token = start.session_token.clone();
+    if let Some(token) = start.candidate_token.as_deref() {
+        send_session_info(&mut sink, start.session_id, token).await;
+    }
     info!(session_id = %session.id, ai_session_id = %session.ai_session_id, "interview session started");
 
     session.state = apply(&mut session, Event::StartSpeaking);
@@ -488,6 +491,22 @@ async fn send_state_with_text(sink: &mut Sink, session: &Session, text: Option<&
     let _ = sink.send(Message::Text(payload.to_string().into())).await;
 }
 
+/// Tells the browser which ai-service session it is in and gives it the
+/// candidate-scoped token. The gateway's own `session_token` never leaves
+/// the server.
+async fn send_session_info(sink: &mut Sink, session_id: uuid::Uuid, candidate_token: &str) {
+    let payload = session_info_payload(session_id, candidate_token);
+    let _ = sink.send(Message::Text(payload.to_string().into())).await;
+}
+
+fn session_info_payload(session_id: uuid::Uuid, candidate_token: &str) -> serde_json::Value {
+    serde_json::json!({
+        "type": "session",
+        "session_id": session_id.to_string(),
+        "candidate_token": candidate_token,
+    })
+}
+
 async fn send_error(sink: &mut Sink, message: &str) -> Result<(), axum::Error> {
     let payload = serde_json::json!({ "type": "error", "message": message });
     sink.send(Message::Text(payload.to_string().into())).await
@@ -512,5 +531,25 @@ fn state_label(state: crate::state_machine::SessionState) -> &'static str {
         Paused => "paused",
         Completed => "completed",
         ErrorRecovery => "processing",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_info_carries_only_candidate_scoped_fields() {
+        let id = uuid::Uuid::nil();
+        let payload = session_info_payload(id, "cand-token");
+        assert_eq!(payload["type"], "session");
+        assert_eq!(payload["session_id"], id.to_string());
+        assert_eq!(payload["candidate_token"], "cand-token");
+        let keys: Vec<&String> = payload.as_object().unwrap().keys().collect();
+        assert_eq!(
+            keys.len(),
+            3,
+            "no gateway session_token or transcript leaks"
+        );
     }
 }

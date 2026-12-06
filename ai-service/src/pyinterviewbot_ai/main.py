@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hmac
 import os
 import re
@@ -13,15 +14,19 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from . import (
     agent,
+    assessments,
     channels,
     db,
     documents,
+    integrity,
+    pipeline,
     providers,
     rate_limit,
     report,
     reporting,
     resume_policy,
     templates,
+    webhooks,
     workflow_routing,
 )
 from .asr_config import AsrLanguageError, asr_language
@@ -53,6 +58,7 @@ from .models import (
     TurnResponse,
 )
 from .providers import ProviderError
+from .recruiting_api import router as recruiting_router
 from .workflow_api import router as workflow_router
 
 # Default to the candidate-client's actual dev server origins (Vite's
@@ -94,11 +100,20 @@ def _rate_limit_key(request: Request) -> str:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await db.init_db()
-    yield
+    dispatcher = None
+    interval = float(os.environ.get("PYINTERVIEWBOT_WEBHOOK_INTERVAL_S", "30") or 0)
+    if interval > 0 and os.environ.get("PYINTERVIEWBOT_WEBHOOK_DISPATCH", "auto") == "auto":
+        dispatcher = asyncio.create_task(webhooks.dispatch_loop(interval))
+    try:
+        yield
+    finally:
+        if dispatcher is not None:
+            dispatcher.cancel()
 
 
 app = FastAPI(title="PyInterviewBot ai-service", lifespan=lifespan)
 app.include_router(workflow_router)
+app.include_router(recruiting_router)
 
 
 @app.exception_handler(ProviderError)
@@ -166,6 +181,7 @@ async def create_session(
         workflow_id=result.workflow_id,
         workflow_version=result.workflow_version,
         workflow_deployment_id=result.workflow_deployment_id,
+        candidate_token=result.candidate_token,
     )
 
 
@@ -286,27 +302,35 @@ async def summary(
     )
 
 
-@app.get("/sessions/{session_id}/report", response_model=SessionReport)
-async def session_report(
-    session_id: UUID,
-    principal: Annotated[Principal, Depends(require_tenant_auth)],
-) -> SessionReport:
-    row = await authorized_session(session_id, principal)
+async def _session_report(session_id: UUID, row) -> SessionReport:
     try:
         template = workflow_routing.session_template(row)
     except ValueError:
         template = templates.get_template()
+    transcript = await db.get_transcript(session_id)
     return report.build_report(
         session_id=session_id,
         template=template,
-        transcript=await db.get_transcript(session_id),
+        transcript=transcript,
         evidence=await db.get_evidence(session_id),
         reviews=await db.get_reviews(session_id),
         priorities=await db.get_session_priorities(session_id),
         is_complete=bool(row["is_complete"]),
         turn_actions=await db.get_turn_actions(session_id),
         resume_claim_source=row["resume_claim_source"],
+        coding_results=await assessments.summaries(session_id, template),
+        integrity=await integrity.summarize(session_id, row["owner_subject"], transcript),
+        pipeline_stage=pipeline.current_stage(row),
     )
+
+
+@app.get("/sessions/{session_id}/report", response_model=SessionReport)
+async def session_report(
+    session_id: UUID,
+    principal: Annotated[Principal, Depends(require_tenant_auth)],
+) -> SessionReport:
+    row = await authorized_session(session_id, principal)
+    return await _session_report(session_id, row)
 
 
 @app.get("/sessions/{session_id}/report/export")
@@ -322,23 +346,9 @@ async def export_report(
             status_code=400,
             detail=f"unsupported format '{format}'; use markdown, html, csv, or json",
         )
-    try:
-        template = workflow_routing.session_template(row)
-    except ValueError:
-        template = templates.get_template()
+    built = await _session_report(session_id, row)
     transcript = await db.get_transcript(session_id)
     evidence = await db.get_evidence(session_id)
-    built = report.build_report(
-        session_id=session_id,
-        template=template,
-        transcript=transcript,
-        evidence=evidence,
-        reviews=await db.get_reviews(session_id),
-        priorities=await db.get_session_priorities(session_id),
-        is_complete=bool(row["is_complete"]),
-        turn_actions=await db.get_turn_actions(session_id),
-        resume_claim_source=row["resume_claim_source"],
-    )
     summary = SessionSummary(
         session_id=session_id,
         template_id=row["template_id"] or "rag_architect",
@@ -557,6 +567,11 @@ async def review_evidence(
             "decision": req.decision,
             "reviewer": req.reviewer,
         },
+    )
+    await webhooks.emit_safely(
+        row["owner_subject"],
+        "review.recorded",
+        webhooks.session_payload(row, node=req.node, decision=req.decision),
     )
     return {"recorded": True, "session_id": str(session_id), "node": req.node}
 
