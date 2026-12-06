@@ -346,9 +346,14 @@ ai-service interview agent (owns templates, sequencing, evidence, completion)
 ```
 
 Selection is explicit via `PYINTERVIEWBOT_ASR_PROVIDER`,
-`PYINTERVIEWBOT_TTS_PROVIDER`, and `PYINTERVIEWBOT_LLM_PROVIDER` (`local` or
-`mock`). Unknown values fail closed. The managed-call workflow is optional and
-server-only; the local path never requires an account or network service.
+`PYINTERVIEWBOT_TTS_PROVIDER`, and `PYINTERVIEWBOT_LLM_PROVIDER` (`local`,
+`mock`, or `voxora` for the LLM). Unknown values fail closed. When no LLM
+provider is named, the default resolves to `voxora` when Voxora env
+(`VOXORA_BASE_URL` + `VOXORA_API_KEY`) is configured — the ecosystem
+dependency is the default — and otherwise falls back to `local` with a
+recorded WARNING (never a silent fallback). ASR/TTS default to `local`. The
+managed-call workflow is optional and server-only; the local path never
+requires an account or network service.
 
 The Rust `voice-runtime/` crate provides a self-hosted transport-independent
 runtime: provider traits with boxed async contracts, deterministic mock

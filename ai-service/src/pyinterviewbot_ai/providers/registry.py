@@ -4,10 +4,19 @@ Selection is explicit and provider-neutral: ``PYINTERVIEWBOT_ASR_PROVIDER``,
 ``PYINTERVIEWBOT_TTS_PROVIDER``, and ``PYINTERVIEWBOT_LLM_PROVIDER`` accept
 ``local``, ``mock``, or ``voxora`` (LLM only). Unknown values fail closed
 with a clear error instead of silently falling back.
+
+Defaults (when no env names a provider): the LLM defaults to ``voxora``
+when Voxora env (``VOXORA_BASE_URL`` + ``VOXORA_API_KEY``) is configured —
+Voxora Studio is the ecosystem dependency that owns model routing and
+billing. When Voxora is not configured, the LLM default falls back to
+``local`` (recorded as a WARNING, never silent). ASR/TTS default to
+``local``: voxora handles speech inside its voice sessions; transcripts
+are consumed, not re-implemented here.
 """
 
 from __future__ import annotations
 
+import logging
 import os
 from typing import Any
 
@@ -20,6 +29,8 @@ from .base import (
 )
 
 _CACHE: dict[tuple[str, str], Any] = {}
+
+logger = logging.getLogger(__name__)
 
 _ENV_BY_KIND = {
     "asr": "PYINTERVIEWBOT_ASR_PROVIDER",
@@ -48,10 +59,29 @@ def provider_is_known(kind: str, provider: str) -> bool:
     return provider in _KNOWN_PROVIDERS.get(kind, frozenset())
 
 
+def _voxora_env_configured() -> bool:
+    return bool(
+        os.environ.get("VOXORA_BASE_URL", "").strip()
+        and os.environ.get("VOXORA_API_KEY", "").strip()
+    )
+
+
 def _select(kind: str) -> str:
-    env_name = _ENV_BY_KIND[kind]
-    value = os.environ.get(env_name) or os.environ.get("PYINTERVIEWBOT_PROVIDER") or "local"
-    return value.strip().lower()
+    explicit = (
+        os.environ.get(_ENV_BY_KIND[kind]) or os.environ.get("PYINTERVIEWBOT_PROVIDER")
+    )
+    if explicit:
+        return explicit.strip().lower()
+    if kind == "llm":
+        if _voxora_env_configured():
+            return "voxora"
+        logger.warning(
+            "Voxora env (VOXORA_BASE_URL/VOXORA_API_KEY) is not configured; "
+            "defaulting the LLM provider to 'local'. Set PYINTERVIEWBOT_LLM_PROVIDER=voxora "
+            "plus VOXORA_BASE_URL/VOXORA_API_KEY to route decisions through Voxora."
+        )
+        return "local"
+    return "local"
 
 
 def _build(kind: str, provider: str) -> Any:

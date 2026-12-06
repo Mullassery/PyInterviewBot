@@ -65,9 +65,21 @@ def production_binding() -> EnvironmentBinding:
             f"{PRODUCTION_REVISION_ENV} is required before production deployment"
         )
     providers = {
-        name: os.environ.get(f"PYINTERVIEWBOT_{name.upper()}_PROVIDER", "local").strip()
+        name: os.environ.get(f"PYINTERVIEWBOT_{name.upper()}_PROVIDER", "").strip()
         for name in ("llm", "asr", "tts")
     }
+    if not providers["llm"]:
+        # Same conditional default as the provider registry: voxora when
+        # Voxora env is configured, else local (standalone deployment).
+        providers["llm"] = (
+            "voxora"
+            if os.environ.get("VOXORA_BASE_URL", "").strip()
+            and os.environ.get("VOXORA_API_KEY", "").strip()
+            else "local"
+        )
+    for name in ("asr", "tts"):
+        if not providers[name]:
+            providers[name] = "local"
     if any(not provider for provider in providers.values()):
         raise BindingError("production provider names must not be empty")
     unknown = [

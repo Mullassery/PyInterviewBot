@@ -110,9 +110,9 @@ dependency-ordered plan and exact blockers.
   safeguards. See [`SECURITY.md`](SECURITY.md) and
   [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md).
 - **Not a general-purpose Python library.** `ai-service` is published on PyPI as
-  [`pyinterviewbot-ai`](https://pypi.org/project/pyinterviewbot-ai/), but installing it
-  alone still expects local model configuration. Run it from this repo unless you
-  specifically want that.
+  [`pyinterviewbot-ai` 0.1.3](https://pypi.org/project/pyinterviewbot-ai/) (Python 3.11+),
+  but installing it alone still expects local model configuration. Run it from this repo
+  unless you specifically want that.
 - **No live E2E in CI.** CI runs deterministic mock-provider tests; the real integration
   test needs Ollama and a downloaded Piper voice, so it is run locally.
 
@@ -140,6 +140,8 @@ Prerequisites:
 - Node.js + npm
 - [Ollama](https://ollama.com) running locally, with `ollama pull qwen2.5:7b-instruct`
 - `ffmpeg` on your PATH (used by the integration test script for resampling)
+
+Published release: [`pyinterviewbot-ai` 0.1.3](https://pypi.org/project/pyinterviewbot-ai/) (Python 3.11+). It contains the ASR/LLM/TTS service only; the repo checkout remains the supported path because local model configuration is required.
 
 ```bash
 # 1. Pull the LLM
@@ -270,6 +272,16 @@ boundary is enforced separately on every session, channel, compliance, and
 workflow route. See [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md).
 
 ## Provider selection and mock mode
+
+**Defaults.** The LLM provider defaults to `voxora` when Voxora env
+(`VOXORA_BASE_URL` + `VOXORA_API_KEY`) is configured — Voxora Studio is the
+ecosystem dependency that owns model routing and billing. When Voxora is not
+configured, the LLM default falls back to `local` (Ollama) with a recorded
+WARNING, so standalone deployments keep working with zero extra env. ASR and
+TTS always default to `local` (speech happens inside Voxora voice sessions;
+transcripts are consumed, not re-implemented). An explicit
+`PYINTERVIEWBOT_LLM_PROVIDER` always wins over the conditional default, and
+unknown values fail closed.
 
 ```bash
 # Fully offline deterministic flow: no Ollama, Piper voice, or Whisper weights
@@ -723,3 +735,31 @@ Other tools from the same family, for adjacent parts of the AI stack:
 ## License
 
 Apache-2.0 — see [`LICENSE`](LICENSE).
+
+## Python SDKs and the Voxora bridge (opt-in)
+
+The supported integration path for Voxora-backed interviews is the two sibling
+Python packages: [`../voxora-sdk/README.md`](../voxora-sdk/README.md) wraps
+Voxora's HTTP contracts and signed webhooks, and
+[`../pyinterviewbot-sdk/README.md`](../pyinterviewbot-sdk/README.md) wraps this
+repo's ai-service API and provides the optional `VoxoraInterviewBridge`
+(`pip install -e "../pyinterviewbot-sdk[bridge]"`). Both install independently;
+only the `[bridge]` extra depends on `voxora-sdk`. Design and constraints:
+[`docs/superpowers/specs/2026-11-22-voxora-python-sdk-integration-design.md`](docs/superpowers/specs/2026-11-22-voxora-python-sdk-integration-design.md).
+
+Standalone native voice (Rust gateway/runtime, local or mock providers) remains
+the default and is unchanged. Bridge mode is opt-in: it needs Voxora's
+per-event webhook dispatch and silent bridge agent, a granted contact consent
+record, and a matching webhook secret; default Voxora sessions still speak the
+mock agent's script. Neither SDK has been verified against live providers.
+
+Known in-repo caveats that **remain until separately fixed**: the existing
+`ai-service/src/pyinterviewbot_ai/voxora_client.py` path defaults to the
+unseeded model profile `interview_default` (set
+`PYINTERVIEWBOT_VOXORA_MODEL_PROFILE=default` to avoid Voxora's 501), and its
+health probe calls the `@health-probe` transcript endpoint (404, reported
+unhealthy) instead of `GET /api/v1/health`. The SDKs use `default` and the real
+health endpoint, but do not change this legacy client. Voxora still has no
+recording-download or usage-listing endpoint, and turn diagnostics require its
+compiled Rust extension.
+

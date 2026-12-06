@@ -61,3 +61,67 @@ async def test_registry_fails_closed_on_unknown_provider(monkeypatch) -> None:
     providers.reset_providers()
     with pytest.raises(ValueError, match="unknown asr provider"):
         providers.get_asr()
+
+
+async def test_registry_defaults_llm_to_voxora_when_configured(monkeypatch) -> None:
+    monkeypatch.delenv("PYINTERVIEWBOT_LLM_PROVIDER", raising=False)
+    monkeypatch.delenv("PYINTERVIEWBOT_PROVIDER", raising=False)
+    monkeypatch.setenv("VOXORA_BASE_URL", "https://voxora.test")
+    monkeypatch.setenv("VOXORA_API_KEY", "voxora-key")
+    providers.reset_providers()
+    try:
+        model = providers.get_language_model()
+        assert type(model).__name__ == "VoxoraLanguageModel"
+    finally:
+        providers.reset_providers()
+
+
+async def test_registry_falls_back_to_local_llm_without_voxora_env(
+    monkeypatch, caplog
+) -> None:
+    import logging
+
+    for name in (
+        "PYINTERVIEWBOT_LLM_PROVIDER",
+        "PYINTERVIEWBOT_PROVIDER",
+        "VOXORA_BASE_URL",
+        "VOXORA_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    providers.reset_providers()
+    try:
+        with caplog.at_level(logging.WARNING, logger="pyinterviewbot_ai.providers.registry"):
+            model = providers.get_language_model()
+        assert type(model).__name__ == "LocalLanguageModel"
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert warnings and "VOXORA_BASE_URL" in warnings[-1].getMessage()
+    finally:
+        providers.reset_providers()
+
+
+async def test_registry_asr_tts_defaults_stay_local(monkeypatch) -> None:
+    for name in (
+        "PYINTERVIEWBOT_ASR_PROVIDER",
+        "PYINTERVIEWBOT_TTS_PROVIDER",
+        "PYINTERVIEWBOT_PROVIDER",
+        "VOXORA_BASE_URL",
+        "VOXORA_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    providers.reset_providers()
+    try:
+        assert type(providers.get_asr()).__name__ == "LocalSpeechToText"
+        assert type(providers.get_tts()).__name__ == "LocalTextToSpeech"
+    finally:
+        providers.reset_providers()
+
+
+async def test_explicit_selection_always_wins(monkeypatch) -> None:
+    monkeypatch.setenv("PYINTERVIEWBOT_LLM_PROVIDER", "mock")
+    monkeypatch.setenv("VOXORA_BASE_URL", "https://voxora.test")
+    monkeypatch.setenv("VOXORA_API_KEY", "voxora-key")
+    providers.reset_providers()
+    try:
+        assert type(providers.get_language_model()).__name__ == "MockLanguageModel"
+    finally:
+        providers.reset_providers()

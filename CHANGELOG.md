@@ -6,6 +6,17 @@ pre-1.0 and does not yet follow Semantic Versioning strictly.
 
 ## [Unreleased]
 
+### Changed (Voxora default LLM provider)
+
+- The LLM provider now defaults to `voxora` when Voxora env
+  (`VOXORA_BASE_URL` + `VOXORA_API_KEY`) is configured — Voxora Studio is the
+  ecosystem dependency that owns model routing and billing. When Voxora is
+  not configured, the default falls back to `local` (Ollama) with a recorded
+  WARNING, so standalone deployments keep working unchanged. Explicit
+  `PYINTERVIEWBOT_LLM_PROVIDER` selection always wins; unknown values still
+  fail closed. ASR/TTS defaults remain `local`. The production binding
+  resolves the same conditional default.
+
 ### Changed (Voxora ecosystem redirect)
 
 - LLM decisions now route through Voxora Studio (`POST /api/v1/ai/decide`)

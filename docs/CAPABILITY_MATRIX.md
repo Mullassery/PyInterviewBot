@@ -22,7 +22,7 @@ distribution or commercial use.
 | Telephony / WebRTC | No (transport-independent core) | No (raw WebSocket PCM16) |
 | Offline / no account | Yes | Yes (after models installed) |
 | Status in this repo | Implemented; mock and local neural paths tested | Working, tested |
-Migrated to Voxora for LLM routing in the project. This is done via `voxora` LLM provider / ai-decide contract tests (live Voxora not yet verified); local/mock untouched |
+| LLM routing | Default provider: `voxora` (ai-decide) when Voxora env is configured; falls back to `local` (Ollama) with a WARNING otherwise; `mock` for CI/demo. Contract-tested against live Voxora not yet verified; local/mock untouched |
 | Cost | Infrastructure only | Infrastructure only |
 
 ## Decision

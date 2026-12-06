@@ -41,6 +41,10 @@ model routing, usage billing, and call scheduling belong to Voxora Studio.
 
 ## Operating modes (standalone + integration, per the ADR)
 
+- **default (Voxora when configured)** — with no provider env named, the LLM
+  provider defaults to `voxora` when `VOXORA_BASE_URL` + `VOXORA_API_KEY` are
+  set; when they are not, it falls back to `local` with a recorded WARNING.
+  Explicit `PYINTERVIEWBOT_LLM_PROVIDER` always wins.
 - **local integration** — `VOXORA_BASE_URL=http://127.0.0.1:<voxora-port>` +
   `VOXORA_API_KEY` + `PYINTERVIEWBOT_LLM_PROVIDER=voxora`
 - **remote integration** — same contracts against a deployed Voxora

@@ -81,7 +81,7 @@ Production requires an explicit binding and fingerprint:
 | Variable | Purpose |
 |---|---|
 | `PYINTERVIEWBOT_PRODUCTION_BINDING_REVISION` | Required non-empty production binding revision |
-| `PYINTERVIEWBOT_LLM_PROVIDER` | Production LLM provider name; default `local` |
+| `PYINTERVIEWBOT_LLM_PROVIDER` | Production LLM provider name; default `voxora` when Voxora env (`VOXORA_BASE_URL` + `VOXORA_API_KEY`) is configured, else `local` (recorded as a WARNING) |
 | `PYINTERVIEWBOT_ASR_PROVIDER` | Production ASR provider name; default `local` |
 | `PYINTERVIEWBOT_TTS_PROVIDER` | Production TTS provider name; default `local` |
 
