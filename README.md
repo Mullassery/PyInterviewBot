@@ -299,6 +299,9 @@ VOXORA_BASE_URL=https://voxora.example.com
 VOXORA_API_KEY=...                # Voxora service-scoped key (never shared)
 # optional: VOXORA_TIMEOUT_SECONDS, VOXORA_MAX_RETRIES,
 #           PYINTERVIEWBOT_VOXORA_MODEL_PROFILE
+# optional: carrier for phone interviews, e.g. an employer's Amazon Connect
+# (must be enabled in Voxora; unset = Voxora's default provider)
+PYINTERVIEWBOT_VOXORA_TELEPHONY_PROVIDER=amazon-connect
 
 # Or run fully standalone (no Voxora): templates + simulations offline
 PYINTERVIEWBOT_LLM_PROVIDER=mock      # CI / demo

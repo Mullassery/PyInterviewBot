@@ -155,3 +155,30 @@ def test_retries_retryable_statuses_only(monkeypatch: pytest.MonkeyPatch) -> Non
     with pytest.raises(VoxoraClientError, match="voxora_http_404"):
         client.get_voice_session("vxs_none")
     assert calls["n"] == 1  # no retry budget burned on 4xx
+
+
+def test_voice_session_telephony_provider_from_env_and_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.read()))
+        return httpx.Response(201, json={"session_id": "vxs_1", "events": []})
+
+    kwargs: dict[str, Any] = {
+        "external_application": "pyinterviewbot",
+        "external_session_id": "interview_connect",
+        "contact_external_id": "c1",
+        "contact_name": "Cand",
+        "phone": "+15551234567",
+        "agent_id": "agent_1",
+    }
+    monkeypatch.delenv("PYINTERVIEWBOT_VOXORA_TELEPHONY_PROVIDER", raising=False)
+    make_client(handler).create_voice_session(**kwargs)
+    assert "telephony_provider" not in seen[-1]
+
+    monkeypatch.setenv("PYINTERVIEWBOT_VOXORA_TELEPHONY_PROVIDER", "amazon-connect")
+    client = make_client(handler)
+    client.create_voice_session(**kwargs)
+    assert seen[-1]["telephony_provider"] == "amazon-connect"
+    client.create_voice_session(**kwargs, telephony_provider="twilio")
+    assert seen[-1]["telephony_provider"] == "twilio"

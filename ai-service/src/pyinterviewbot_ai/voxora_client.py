@@ -69,6 +69,11 @@ class VoxoraClient:
         self.max_retries = max_retries if max_retries is not None else int(
             source.get("VOXORA_MAX_RETRIES", "2")
         )
+        # Carrier for phone interviews (e.g. "amazon-connect" to call through
+        # an employer's Amazon Connect); unset = Voxora's default provider.
+        self.telephony_provider = (
+            source.get("PYINTERVIEWBOT_VOXORA_TELEPHONY_PROVIDER") or ""
+        ).strip() or None
         self._client = client if client is not None else httpx.Client(  # type: ignore[union-attr]
             base_url=self.base_url, timeout=self.timeout
         )
@@ -162,6 +167,7 @@ class VoxoraClient:
         model_profile: str | None = None,
         session_metadata: dict[str, Any] | None = None,
         webhook_url: str | None = None,
+        telephony_provider: str | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "external_application": external_application,
@@ -176,6 +182,9 @@ class VoxoraClient:
         }
         if webhook_url:
             payload["webhook_url"] = webhook_url
+        provider = telephony_provider or self.telephony_provider
+        if provider:
+            payload["telephony_provider"] = provider
         return self._post("/api/v1/voice-sessions", payload)
 
     def get_voice_session(self, session_id: str) -> dict[str, Any]:
