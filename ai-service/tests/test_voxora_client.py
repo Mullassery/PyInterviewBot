@@ -182,3 +182,22 @@ def test_voice_session_telephony_provider_from_env_and_override(monkeypatch: pyt
     assert seen[-1]["telephony_provider"] == "amazon-connect"
     client.create_voice_session(**kwargs, telephony_provider="twilio")
     assert seen[-1]["telephony_provider"] == "twilio"
+
+
+def test_escalate_and_keypad_turn_payloads() -> None:
+    seen: list[tuple[str, dict[str, Any]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, json.loads(request.read())))
+        return httpx.Response(200, json={"ok": True})
+
+    client = make_client(handler)
+    client.escalate_voice_session("vxs_1", "h1", "Connecting you to a recruiter.")
+    assert seen[-1] == (
+        "/api/v1/voice-sessions/vxs_1/instructions",
+        {"instruction_id": "h1", "type": "escalate", "text": "Connecting you to a recruiter."},
+    )
+    client.submit_voice_turn("vxs_1", dtmf="1")
+    assert seen[-1] == ("/api/v1/voice-sessions/vxs_1/turns", {"deltas": [], "dtmf": "1"})
+    client.submit_voice_turn("vxs_1", ["yes"])
+    assert seen[-1][1] == {"deltas": ["yes"]}

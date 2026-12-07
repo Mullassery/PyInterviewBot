@@ -313,7 +313,8 @@ Telephony (Twilio), the voice-session runtime, and OpenRouter/model routing
 live in [Voxora Studio](https://github.com/Mullassery/Voxora-Studio) and are
 reached **only** through its documented HTTP contracts (never imports):
 `VoxoraClient` covers `/api/v1/ai/decide` (LLM), `/api/v1/voice-sessions`
-(create/get/terminate/transcript/instructions) - see `ai-service/src/pyinterviewbot_ai/voxora_client.py`
+(create/get/terminate/transcript/instructions, keypad turns via
+`submit_voice_turn(..., dtmf=)`, recruiter handoff via `escalate_voice_session`) - see `ai-service/src/pyinterviewbot_ai/voxora_client.py`
 and `ai-service/tests/test_voxora_client.py`. The in-repo OpenRouter module
 was removed after the Voxora redirect (see `docs/migration.md` for the
 extraction record and rollback notes). `GET /providers` (authenticated)

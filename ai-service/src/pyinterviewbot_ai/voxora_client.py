@@ -206,6 +206,26 @@ class VoxoraClient:
         }
         return self._post(f"/api/v1/voice-sessions/{session_id}/instructions", payload)
 
+    def escalate_voice_session(
+        self, session_id: str, instruction_id: str, text: str
+    ) -> dict[str, Any]:
+        """Hand the candidate to a recruiter after Voxora speaks ``text``.
+
+        Voxora emits ``voice_session.escalated`` and settles the session with
+        disposition ``escalated``; on Amazon Connect the call follows the
+        contact flow's Escalate branch to the employer's queue.
+        """
+        return self.session_instruction(session_id, instruction_id, text, type_="escalate")
+
+    def submit_voice_turn(
+        self, session_id: str, deltas: list[str] | None = None, *, dtmf: str | None = None
+    ) -> dict[str, Any]:
+        """One caller turn: speech deltas, keypad digits (``dtmf``), or both."""
+        payload: dict[str, Any] = {"deltas": list(deltas or [])}
+        if dtmf is not None:
+            payload["dtmf"] = dtmf
+        return self._post(f"/api/v1/voice-sessions/{session_id}/turns", payload)
+
     def health(self) -> bool:
         body = self._get("/api/v1/health")
         return bool(body.get("status") == "ok" or body.get("status") == "degraded")
