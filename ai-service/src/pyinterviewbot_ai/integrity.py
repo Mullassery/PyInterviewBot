@@ -11,16 +11,24 @@ Principles:
   here infers honesty from accent, tone, appearance or writing style, and
   there is no "AI-written answer" detector: those are unreliable and unfair.
 - Every signal cites the concrete events or answers behind it.
+- Device reuse: when the candidate consents, a keyed hash of their network
+  address and browser is kept (never the raw address). The same device
+  showing up for different candidates is a common sign of proxy interviewing;
+  it can also be a shared office computer, so it is a review prompt only.
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import re
+import secrets
 from collections import Counter
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from . import recruiting_store
+from . import db, recruiting_store
 from .models import IntegrityEvent, IntegritySignal, IntegritySummary, TranscriptSegment
 
 MAX_EVENTS_PER_SESSION = 1_000
@@ -30,6 +38,7 @@ TAB_SWITCH_MEDIUM = 3
 HIDDEN_MS_MEDIUM = 60_000
 SHARED_ANSWER_MIN_WORDS = 25
 SHARED_ANSWER_JACCARD = 0.6
+DEVICE_LOOKBACK_DAYS = 30
 _SEVERITY_ORDER = {"none": 0, "low": 1, "medium": 2, "high": 3}
 
 
@@ -69,6 +78,108 @@ async def record_events(session_id: UUID, events: list[IntegrityEvent]) -> int:
         ],
     )
     return len(accepted)
+
+
+async def _signal_key() -> bytes:
+    async with db.connect() as conn:
+        cursor = await conn.execute(
+            "SELECT value FROM app_secrets WHERE name = 'signal_key'"
+        )
+        found = await cursor.fetchone()
+        if found:
+            return bytes.fromhex(found[0])
+        key = secrets.token_hex(32)
+        await conn.execute(
+            "INSERT OR IGNORE INTO app_secrets (name, value, created_at) VALUES (?, ?, ?)",
+            ("signal_key", key, db._now()),
+        )
+        await conn.commit()
+        cursor = await conn.execute(
+            "SELECT value FROM app_secrets WHERE name = 'signal_key'"
+        )
+        return bytes.fromhex((await cursor.fetchone())[0])
+
+
+def _keyed(key: bytes, value: str) -> str:
+    return hmac.new(key, value.encode(), hashlib.sha256).hexdigest()
+
+
+async def record_device(
+    session_id: UUID, owner_subject: str, address: str, user_agent: str
+) -> None:
+    """Store keyed hashes of the candidate's network address and browser."""
+    key = await _signal_key()
+    async with db.connect() as conn:
+        await conn.execute(
+            "INSERT OR REPLACE INTO device_signals (session_id, owner_subject, device_hash, "
+            "network_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+            (
+                str(session_id),
+                owner_subject,
+                _keyed(key, f"{address}|{user_agent[:400]}"),
+                _keyed(key, address),
+                db._now(),
+            ),
+        )
+        await conn.commit()
+
+
+async def device_reuse_signals(
+    session_id: UUID, owner_subject: str
+) -> list[IntegritySignal]:
+    since = (datetime.now(UTC) - timedelta(days=DEVICE_LOOKBACK_DAYS)).isoformat()
+    async with db.connect() as conn:
+        cursor = await conn.execute(
+            "SELECT d.device_hash, s.ats_candidate_id FROM device_signals d "
+            "JOIN sessions s ON s.id = d.session_id WHERE d.session_id = ?",
+            (str(session_id),),
+        )
+        mine = await cursor.fetchone()
+        if mine is None:
+            return []
+        cursor = await conn.execute(
+            "SELECT d.session_id, s.ats_candidate_id FROM device_signals d "
+            "JOIN sessions s ON s.id = d.session_id "
+            "WHERE d.owner_subject = ? AND d.device_hash = ? AND d.session_id != ? "
+            "AND d.created_at >= ?",
+            (owner_subject, mine[0], str(session_id), since),
+        )
+        others = await cursor.fetchall()
+    if not others:
+        return []
+    my_candidate = mine[1] or ""
+    different = [
+        sid
+        for sid, candidate in others
+        if my_candidate and candidate and candidate != my_candidate
+    ]
+    if different:
+        return [
+            IntegritySignal(
+                code="shared_device",
+                severity="medium",
+                message=(
+                    f"The same browser and network were used for {len(different)} other "
+                    "candidate(s) in the last 30 days, which can indicate someone interviewing "
+                    "on others' behalf. It can also be a shared computer; check before concluding."
+                ),
+                evidence={
+                    "other_candidates": len(different),
+                    "sessions": different[:10],
+                },
+            )
+        ]
+    return [
+        IntegritySignal(
+            code="repeat_device",
+            severity="low",
+            message=(
+                f"This device was used for {len(others)} other session(s) in the last 30 days; "
+                "this may be a retake or a shared computer."
+            ),
+            evidence={"sessions": [sid for sid, _ in others][:10]},
+        )
+    ]
 
 
 def _shingles(text: str, size: int = 5) -> set[tuple[str, ...]]:
@@ -213,7 +324,11 @@ async def summarize(
     answers = [seg for seg in transcript if seg.speaker == "candidate"]
     others = await recruiting_store.other_candidate_answers(session_id, owner_subject)
 
-    signals = event_signals(events) + shared_answer_signals(answers, others)
+    signals = (
+        event_signals(events)
+        + shared_answer_signals(answers, others)
+        + (await device_reuse_signals(session_id, owner_subject) if consent else [])
+    )
     identity = _identity_signal(checks)
     if identity is not None:
         signals.insert(0, identity)
@@ -231,7 +346,9 @@ async def summarize(
 
 __all__ = [
     "IntegrityError",
+    "device_reuse_signals",
     "event_signals",
+    "record_device",
     "record_events",
     "shared_answer_signals",
     "summarize",

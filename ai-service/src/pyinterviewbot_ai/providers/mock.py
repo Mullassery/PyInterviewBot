@@ -197,6 +197,7 @@ def mock_score(node_id: str, answer: str, turn_number: int) -> EvidenceUpdate:
         score=score,
         confidence=confidence,
         missing=missing,
+        quote=" ".join(answer.split()[:12]),
     )
 
 

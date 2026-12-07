@@ -89,6 +89,8 @@ EVIDENCE_SCORING_COLUMNS = (
     ("missing", "ALTER TABLE evidence ADD COLUMN missing TEXT NOT NULL DEFAULT ''"),
     ("graded_by", "ALTER TABLE evidence ADD COLUMN graded_by TEXT"),
     ("grader_model", "ALTER TABLE evidence ADD COLUMN grader_model TEXT"),
+    ("quote", "ALTER TABLE evidence ADD COLUMN quote TEXT NOT NULL DEFAULT ''"),
+    ("quote_verified", "ALTER TABLE evidence ADD COLUMN quote_verified INTEGER"),
 )
 
 SCHEMA = """
@@ -400,6 +402,60 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
 CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_due
     ON webhook_deliveries(status, next_attempt_at);
 
+CREATE TABLE IF NOT EXISTS candidate_self_id (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id),
+    responses_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_secrets (
+    name TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS device_signals (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id),
+    owner_subject TEXT NOT NULL,
+    device_hash TEXT NOT NULL,
+    network_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_device_signals_device
+    ON device_signals(owner_subject, device_hash);
+
+CREATE TABLE IF NOT EXISTS identity_requests (
+    reference TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    provider TEXT NOT NULL,
+    provider_session_id TEXT NOT NULL DEFAULT '',
+    verification_url TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    requested_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    decided_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS ats_sync_jobs (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    tenant_subject TEXT NOT NULL,
+    system TEXT NOT NULL,
+    event TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    status TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TEXT NOT NULL,
+    last_error TEXT,
+    external_id TEXT,
+    created_at TEXT NOT NULL,
+    done_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_ats_sync_jobs_due
+    ON ats_sync_jobs(status, next_attempt_at);
+
 CREATE TABLE IF NOT EXISTS schema_migrations (
     name TEXT PRIMARY KEY,
     applied_at TEXT NOT NULL
@@ -584,6 +640,9 @@ MIGRATIONS = (
     ("003_channel_tenant", _migrate_channel_tenant),
     ("004_compliance_tenant", _migrate_compliance_tenant),
     ("005_evidence_scoring", _migrate_evidence_scoring),
+    # Same idempotent column check, re-run for the quote columns added after
+    # 005 was already recorded on existing databases.
+    ("006_evidence_quotes", _migrate_evidence_scoring),
 )
 
 
@@ -735,12 +794,14 @@ async def record_evidence(
     missing: str = "",
     graded_by: str | None = None,
     grader_model: str | None = None,
+    quote: str = "",
+    quote_verified: bool | None = None,
 ) -> None:
     async with connect() as db:
         await db.execute(
             "INSERT INTO evidence (session_id, competency, node, status, note, turn_number, "
-            "created_at, score, confidence, missing, graded_by, grader_model) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "created_at, score, confidence, missing, graded_by, grader_model, quote, "
+            "quote_verified) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 str(session_id),
                 competency,
@@ -754,6 +815,8 @@ async def record_evidence(
                 missing,
                 graded_by,
                 grader_model,
+                quote,
+                None if quote_verified is None else int(quote_verified),
             ),
         )
         await db.commit()
@@ -884,6 +947,10 @@ async def delete_session(
             "integrity_events",
             "identity_checks",
             "pipeline_history",
+            "candidate_self_id",
+            "device_signals",
+            "identity_requests",
+            "ats_sync_jobs",
         ):
             await db.execute(
                 f"DELETE FROM {table} WHERE session_id = ?",
@@ -961,7 +1028,7 @@ async def get_evidence(session_id: UUID) -> list[EvidenceRecord]:
         db.row_factory = aiosqlite.Row
         cursor = await db.execute(
             "SELECT competency, node, status, note, turn_number, score, confidence, "
-            "missing, graded_by, grader_model FROM evidence "
+            "missing, graded_by, grader_model, quote, quote_verified FROM evidence "
             "WHERE session_id = ? ORDER BY id ASC",
             (str(session_id),),
         )
@@ -978,6 +1045,10 @@ async def get_evidence(session_id: UUID) -> list[EvidenceRecord]:
                 missing=r["missing"] or "",
                 graded_by=r["graded_by"],
                 grader_model=r["grader_model"],
+                quote=r["quote"] or "",
+                quote_verified=(
+                    None if r["quote_verified"] is None else bool(r["quote_verified"])
+                ),
             )
             for r in rows
         ]

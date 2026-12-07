@@ -170,8 +170,14 @@ async def emit(tenant_subject: str, event: str, data: dict[str, Any]) -> list[st
         for sub in subscriptions
         if event in sub["events"]
     ]
-    if delivery_ids and os.environ.get("PYINTERVIEWBOT_WEBHOOK_DISPATCH", "auto") == "auto":
+    from . import ats_connectors  # local import: ats_connectors is a sibling consumer
+
+    ats_job = await ats_connectors.enqueue(tenant_subject, event, data)
+    auto = os.environ.get("PYINTERVIEWBOT_WEBHOOK_DISPATCH", "auto") == "auto"
+    if delivery_ids and auto:
         _schedule_dispatch()
+    if ats_job and auto:
+        ats_connectors.schedule_dispatch()
     return delivery_ids
 
 
@@ -258,9 +264,12 @@ async def dispatch_due(limit: int = 50) -> dict[str, int]:
 
 
 async def dispatch_loop(interval_s: float) -> None:  # pragma: no cover - timing loop
+    from . import ats_connectors
+
     while True:
         try:
             await dispatch_due()
+            await ats_connectors.dispatch_due()
         except Exception:
             logger.exception("webhook dispatch pass failed")
         await asyncio.sleep(interval_s)

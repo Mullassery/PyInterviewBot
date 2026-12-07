@@ -57,6 +57,22 @@ The interviewer proposes `next_action`; the governor decides what happens:
 Every turn is stored in `turn_actions` with the requested action, the applied
 action, the parent turn and the override reason.
 
+## Grounded citations
+
+The grader must give, for every score, a `quote`: 5-30 consecutive words copied
+from the answer. The server checks each quote word for word against the answer
+(case, punctuation and spacing ignored; order and contiguity required):
+
+- Found: the citation shows exactly that span, with `quote_verified: true`.
+- Not found (paraphrase or invented detail): the quote is dropped, the score's
+  confidence falls to `low`, the citation shows the whole answer with
+  `quote_verified: false`, and the report adds a `grader_quote_not_in_answer`
+  red flag.
+
+`citation_check` in the report counts verified spans, quotes not in the
+answer, and citations with no span. Databases created before this change gain
+the `quote` columns through migration `006_evidence_quotes`.
+
 ## Report additions
 
 - `node_assessments[].score`, `confidence`, `missing_information`
@@ -99,3 +115,10 @@ against `evals/scoring_golden.jsonl`. Targets: status agreement ≥ 85% and
 evidence attached to 100% of scored nodes. The bundled labels are synthetic
 (see `ai-service/evals/README.md`); replace them with human reviewer labels
 before quoting agreement figures.
+
+`--counterfactual` re-grades every answer with only identity cues changed:
+five different first names introduced ("I'm Aisha. ...") and, where present,
+he/she pronouns swapped. It reports `counterfactual_consistency` (the share of
+node scores that did not move) and lists every change. The target is 100%;
+with `--enforce` anything less fails. The mock grader counts words, so the
+added name changes its scores: that is expected, and shows the check works.

@@ -74,6 +74,21 @@ export async function sendIntegrityEvents(
   });
 }
 
+export async function submitSelfId(
+  session: CandidateSession,
+  responses: Record<string, string>,
+): Promise<boolean> {
+  const res = await call(session, "/self-id", { method: "POST", body: JSON.stringify({ responses }) });
+  return res.ok;
+}
+
+export async function identityStatus(
+  session: CandidateSession,
+): Promise<{ status: string; verification_url?: string | null }> {
+  const res = await call(session, "/identity");
+  return res.ok ? await res.json() : { status: "not_requested" };
+}
+
 export async function listCodingTasks(session: CandidateSession): Promise<CodingTask[]> {
   const res = await call(session, "/coding-tasks");
   if (!res.ok) return [];

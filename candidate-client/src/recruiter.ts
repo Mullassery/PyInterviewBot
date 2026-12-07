@@ -33,6 +33,7 @@ interface NodeAssessment {
   confidence: string | null;
   missing_information: string[];
   priority: string;
+  citations: { transcript_turn: number; quote: string; quote_verified: boolean | null; graded_by: string | null }[];
 }
 
 interface Report {
@@ -56,6 +57,7 @@ interface Report {
   } | null;
   overall_uncertainty: string;
   evidence_coverage: number;
+  citation_check?: { verified_spans: number; quotes_not_in_answer: number; whole_answer_only: number };
 }
 
 interface StageInfo {
@@ -196,6 +198,20 @@ async function loadSummary(sessionId: string): Promise<void> {
     if (!result.ok) window.alert((await result.json()).detail ?? "Could not change stage.");
     await loadSummary(sessionId);
   });
+
+  const idvButton = document.getElementById("rv-idv-btn") as HTMLButtonElement | null;
+  const idvResult = document.getElementById("rv-idv-result");
+  idvButton?.addEventListener("click", async () => {
+    idvButton.disabled = true;
+    const response = await apiFetch(`/sessions/${sessionId}/identity/verification`, { method: "POST" });
+    const body = await response.json();
+    if (idvResult) {
+      idvResult.innerHTML = response.ok
+        ? `Send the candidate this link: <a href="${escapeHtml(body.verification_url)}" target="_blank" rel="noopener">${escapeHtml(body.verification_url)}</a>`
+        : escapeHtml(String(body.detail ?? "Could not start verification."));
+    }
+    idvButton.disabled = false;
+  });
 }
 
 function renderStage(stage: StageInfo): string {
@@ -228,6 +244,20 @@ function renderReport(report: Report): string {
         `</li>`,
     )
     .join("");
+  const cited = report.node_assessments
+    .flatMap((n) => n.citations.filter((c) => c.graded_by !== "code_tests").slice(-1).map((c) => ({ node: n.node, c })))
+    .map(
+      ({ node, c }) =>
+        `<li><strong>${escapeHtml(node)}</strong> (turn ${c.transcript_turn}): “${escapeHtml(c.quote)}” ` +
+        (c.quote_verified === true
+          ? `<span title="Exact words checked against the answer" style="color:#4caf50">✓ exact words</span>`
+          : c.quote_verified === false
+            ? `<span style="color:#e53935">grader cited words not in the answer — whole answer shown</span>`
+            : `<span class="hint">whole answer</span>`) +
+        `</li>`,
+    )
+    .join("");
+  const check = report.citation_check;
   const integrity = report.integrity;
   const signals = (integrity?.signals ?? [])
     .map((s) => `<li><strong>${escapeHtml(s.severity)}</strong>: ${escapeHtml(s.message)}</li>`)
@@ -239,12 +269,17 @@ function renderReport(report: Report): string {
       <thead><tr><th align="left">Node</th><th align="left">Status</th><th align="left">Score</th><th align="left">Confidence</th><th align="left">Missing</th></tr></thead>
       <tbody>${nodes}</tbody>
     </table>
+    ${cited ? `<h2 style="font-size:1rem;margin-top:24px">Cited evidence</h2>
+      ${check ? `<p class="hint">${check.verified_spans} exact quote(s) checked against the answer · ${check.quotes_not_in_answer} not found in the answer</p>` : ""}
+      <ul style="font-size:0.9rem">${cited}</ul>` : ""}
     ${coding ? `<h2 style="font-size:1rem;margin-top:24px">Coding</h2><ul class="hint">${coding}</ul>` : ""}
     ${
       integrity
         ? `<h2 style="font-size:1rem;margin-top:24px">Integrity — ${escapeHtml(integrity.risk_level)}</h2>
            <p class="hint">Monitoring consent: ${integrity.monitoring_consented === null ? "not asked" : integrity.monitoring_consented ? "given" : "declined"} ·
            identity: ${escapeHtml(integrity.identity_status)}. ${escapeHtml(integrity.note)}</p>
+           <p class="hint"><button id="rv-idv-btn" class="secondary" style="padding:4px 10px">Request ID verification</button>
+           <span id="rv-idv-result"></span></p>
            ${signals ? `<ul class="hint">${signals}</ul>` : ""}`
         : ""
     }`;

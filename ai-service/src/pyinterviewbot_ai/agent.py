@@ -389,6 +389,7 @@ async def take_turn(session_id: UUID, transcript: str) -> TurnResponse:
                 {node.id for node in template.nodes},
                 graded_by="interviewer_inline",
                 grader_model=planner.capabilities().name,
+                answer=transcript,
             )
         )
 
@@ -407,6 +408,8 @@ async def take_turn(session_id: UUID, transcript: str) -> TurnResponse:
             missing=update.missing,
             graded_by=scored.graded_by,
             grader_model=scored.grader_model,
+            quote=update.quote,
+            quote_verified=scored.quote_verified,
         )
 
     proposed = decision.question_text.strip()

@@ -55,7 +55,8 @@ def test_mock_interview_flow_produces_evidence_linked_report(
     for assessment in payload["node_assessments"]:
         assert assessment["citations"]
         citation = assessment["citations"][0]
-        assert citation["quote"] in ANSWERS
+        assert any(citation["quote"] in answer for answer in ANSWERS)
+        assert citation["quote_verified"] is True
         assert citation["note_is_model_inference"] is True
     assert any("not a hiring recommendation" in line for line in payload["limitations"])
 

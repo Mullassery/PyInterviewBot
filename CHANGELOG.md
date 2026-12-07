@@ -6,6 +6,27 @@ pre-1.0 and does not yet follow Semantic Versioning strictly.
 
 ## [Unreleased]
 
+### Added (grounded scoring, fairness, identity and ATS connectors)
+
+- Every score now cites the candidate's exact words. The server checks each
+  quote against the answer; a quote the candidate did not say lowers the
+  score's confidence and raises a `grader_quote_not_in_answer` flag. Reports
+  add `quote_verified` and `citation_check` (migration `006_evidence_quotes`).
+- Fairness monitoring: optional candidate self-ID, stored apart from all
+  evaluation data, and `GET /analytics/fairness` with selection rates,
+  four-fifths impact ratios and score gaps (groups under 5 suppressed).
+- `evaluation --counterfactual` checks that scores do not change when only a
+  name or pronouns change.
+- Device-reuse integrity signal (consent-gated, keyed hashes only) for the
+  same device appearing for different candidates.
+- Built-in identity verification through an external provider, with a
+  signature-checked decision webhook; new `incomplete` identity status.
+- Native Greenhouse (Harvest v3) and Lever note connectors with an outbox and
+  retries.
+- Candidate client: identity-check link and optional self-ID form after the
+  interview. Recruiter view: cited exact quotes and a Request ID verification
+  button.
+
 ### Added (assessments, integrity and recruiting workflow)
 
 - Coding exercises: Python and SQL tasks on `backend_engineer` and

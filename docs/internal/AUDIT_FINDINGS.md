@@ -26,7 +26,8 @@ Voice-first AI interview MVP: Rust WebSocket gateway, local ASR/LLM/TTS, evidenc
 
 ## Direct competitors
 
-- HireVue, Paradox, CodeSignal, Brighthire, Metaview.
+- Commercial AI-interview, assessment and interview-intelligence vendors
+  (named in the private research notes, not in this repository).
 
 ## Ranked next actions
 

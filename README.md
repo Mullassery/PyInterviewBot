@@ -65,6 +65,13 @@ This platform:                Listen → Understand → Probe → Verify → Ass
 - **Channel-neutral interview domain.** A Rust `interview-domain` crate plus durable
   SQLite channel-session mapping and idempotent provider-event handling. Adapters can
   share one interview engine and report model instead of owning interview state.
+- **Assessments, integrity and recruiting workflow.** Python and SQL coding
+  exercises scored by tests, consent-gated integrity and device-reuse signals,
+  built-in identity checks through an external provider, opt-in fairness
+  monitoring with adverse-impact ratios, hiring stages, signed webhooks, and
+  native Greenhouse and Lever note connectors. Every score cites the
+  candidate's exact words, checked against the transcript. See
+  [`docs/RECRUITING.md`](docs/RECRUITING.md) and [`docs/SCORING.md`](docs/SCORING.md).
 - **End-to-end integration test** (`ai-service/scripts/e2e_ws_test.py`) that drives the real
   gateway protocol with real synthesized audio — real VAD, barge-in, transcription, agent
   turns, and evidence extraction, nothing mocked.

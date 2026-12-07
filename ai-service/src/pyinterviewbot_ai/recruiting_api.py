@@ -13,14 +13,18 @@ Two kinds of caller:
 from __future__ import annotations
 
 import hmac
+import os
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 
 from . import (
     assessments,
+    ats_connectors,
     db,
+    fairness,
+    identity_providers,
     integrity,
     pipeline,
     recruiting_store,
@@ -40,6 +44,7 @@ from .models import (
     IntegrityEventBatch,
     JdTemplateRequest,
     ResumeScreenRequest,
+    SelfIdRequest,
     StageUpdateRequest,
     WebhookCreateRequest,
 )
@@ -82,10 +87,55 @@ async def _audit(principal: Principal, row: Any, action: str, details: dict[str,
 # --------------------------------------------------------------- candidate
 
 
+def _client_address(request: Request) -> str:
+    if os.environ.get("PYINTERVIEWBOT_TRUST_FORWARDED_FOR", "").strip() in {
+        "1",
+        "true",
+        "yes",
+    }:
+        forwarded = request.headers.get("x-forwarded-for", "")
+        if forwarded:
+            return forwarded.split(",", 1)[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
 @router.post("/candidate/sessions/{session_id}/consent")
-async def candidate_consent(session_id: UUID, req: ConsentRequest, row: CandidateRow) -> dict:
+async def candidate_consent(
+    session_id: UUID, req: ConsentRequest, row: CandidateRow, request: Request
+) -> dict:
     await recruiting_store.set_consent(session_id, req.monitoring)
+    if req.monitoring:
+        await integrity.record_device(
+            session_id,
+            row["owner_subject"],
+            _client_address(request),
+            request.headers.get("user-agent", ""),
+        )
     return {"session_id": str(session_id), "monitoring": req.monitoring}
+
+
+@router.post("/candidate/sessions/{session_id}/self-id")
+async def candidate_self_id(
+    session_id: UUID, req: SelfIdRequest, row: CandidateRow
+) -> dict:
+    try:
+        await fairness.record_self_id(session_id, req.responses)
+    except fairness.FairnessError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"recorded": True}
+
+
+@router.get("/candidate/sessions/{session_id}/identity")
+async def candidate_identity(session_id: UUID, row: CandidateRow) -> dict:
+    latest = await identity_providers.latest_request(session_id)
+    if latest is None:
+        return {"status": "not_requested"}
+    return {
+        "status": latest["status"],
+        "verification_url": latest["verification_url"]
+        if latest["status"] == "pending"
+        else None,
+    }
 
 
 @router.post("/candidate/sessions/{session_id}/integrity/events")
@@ -181,6 +231,61 @@ async def recruiter_identity(
         webhooks.session_payload(row, identity_status=req.status, provider=req.provider),
     )
     return {"recorded": True, "status": req.status}
+
+
+@router.post("/sessions/{session_id}/identity/verification")
+async def recruiter_start_identity(session_id: UUID, principal: PrincipalDep) -> dict:
+    row = await authorized_session(session_id, principal)
+    try:
+        started = await identity_providers.start_verification(
+            session_id, row, principal.subject
+        )
+    except identity_providers.IdentityProviderError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    await _audit(
+        principal,
+        row,
+        "session.identity_requested",
+        {"reference": started["reference"]},
+    )
+    return started
+
+
+@router.post("/integrations/identity/veriff")
+async def identity_decision_webhook(request: Request) -> dict:
+    body = await request.body()
+    try:
+        return await identity_providers.handle_veriff_decision(
+            body, {key.lower(): value for key, value in request.headers.items()}
+        )
+    except identity_providers.IdentityProviderError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.get("/analytics/fairness")
+async def fairness_report(
+    principal: PrincipalDep, dimension: str = "gender", template_id: str | None = None
+) -> dict:
+    if not (principal.has_role("owner") or principal.has_role("approver")):
+        raise HTTPException(
+            status_code=403, detail="owner or approver role is required"
+        )
+    try:
+        return await fairness.report(principal.subject, dimension, template_id)
+    except fairness.FairnessError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/ats/sync-jobs")
+async def ats_sync_jobs(principal: PrincipalDep) -> dict:
+    return {"jobs": await ats_connectors.list_jobs(principal.subject)}
+
+
+@router.post("/ats/sync-jobs/dispatch")
+async def dispatch_ats_sync(principal: PrincipalDep) -> dict:
+    if not principal.has_role("owner"):
+        raise HTTPException(status_code=403, detail="owner role is required")
+    return await ats_connectors.dispatch_due()
 
 
 @router.get("/sessions/{session_id}/stage")

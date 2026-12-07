@@ -85,6 +85,24 @@ def _missing_information(records: list[EvidenceRecord]) -> list[str]:
     return seen[:3]
 
 
+def _citation_quote(record: EvidenceRecord, transcript: list[TranscriptSegment]) -> str:
+    """Return the checked span the grader cited, else the whole answer."""
+    if record.graded_by == "code_tests":
+        return record.note
+    if record.quote_verified and record.quote:
+        return record.quote
+    return _quote_for_turn(transcript, record.turn_number)
+
+
+def _citation_check(evidence: list[EvidenceRecord]) -> dict[str, int]:
+    graded = [r for r in evidence if r.graded_by != "code_tests"]
+    return {
+        "verified_spans": sum(1 for r in graded if r.quote_verified is True),
+        "quotes_not_in_answer": sum(1 for r in graded if r.quote_verified is False),
+        "whole_answer_only": sum(1 for r in graded if r.quote_verified is None),
+    }
+
+
 def _assess_node(
     node: EvidenceNodeSpec,
     transcript: list[TranscriptSegment],
@@ -103,11 +121,8 @@ def _assess_node(
             status=record.status,
             transcript_turn=record.turn_number,
             question=_question_for_turn(transcript, record.turn_number),
-            quote=(
-                record.note
-                if record.graded_by == "code_tests"
-                else _quote_for_turn(transcript, record.turn_number)
-            ),
+            quote=_citation_quote(record, transcript),
+            quote_verified=record.quote_verified,
             note_is_model_inference=record.graded_by != "code_tests",
             note=record.note,
             human_decision=latest_decision,
@@ -370,6 +385,23 @@ def build_report(
         assessments, transcript, is_complete, turn_actions, resume_claim_source
     )
     grading_methods = Counter(record.graded_by or "unrecorded" for record in evidence)
+    for record in evidence:
+        if record.quote_verified is False:
+            red_flags.append(
+                RedFlag(
+                    code="grader_quote_not_in_answer",
+                    severity="medium",
+                    node=record.node,
+                    message=(
+                        "The grader justified this score with words the candidate did not say; "
+                        "the score is marked low confidence. Re-read the answer before relying "
+                        "on it."
+                    ),
+                    evidence_turn=record.turn_number,
+                    quote=_quote_for_turn(transcript, record.turn_number),
+                    source="evidence",
+                )
+            )
     if integrity is not None:
         red_flags.extend(
             RedFlag(
@@ -413,6 +445,7 @@ def build_report(
         ),
         question_scores=_question_scores(transcript, evidence, turn_actions),
         grading_methods=dict(grading_methods),
+        citation_check=_citation_check(evidence),
         resume_claim_source=resume_claim_source,
         coding_results=coding_results or [],
         integrity=integrity,
@@ -424,7 +457,11 @@ def build_report(
                 "assigns them separately from the interviewer, and low-confidence scores need "
                 "human checking."
             ),
-            "Model-written notes are inference; transcript quotes are the observed evidence.",
+            (
+                "Model-written notes are inference; transcript quotes are the observed evidence. "
+                "A quote marked verified is the exact span the grader cited, checked word for "
+                "word against the answer."
+            ),
             (
                 "Accent, vocal attractiveness, emotion, personality, protected characteristics, "
                 "and unrelated communication style are not evaluated."

@@ -5,6 +5,7 @@ import { renderRecruiterView } from "./recruiter";
 import { recordConsent, type CandidateSession } from "./candidate-api";
 import { IntegrityMonitor } from "./integrity";
 import { renderCodingTasks } from "./coding";
+import { renderAfterInterview } from "./after-interview";
 
 const GATEWAY_WS_URL = (import.meta as any).env?.VITE_GATEWAY_WS_URL ?? "ws://127.0.0.1:8787/ws/interview";
 
@@ -141,7 +142,10 @@ function startInterview(root: HTMLElement, deviceId?: string, monitoring = false
   function finish() {
     monitor?.stop();
     monitor = null;
-    if (candidateSession) void renderCodingTasks(root, candidateSession);
+    if (candidateSession) {
+      const session = candidateSession;
+      void renderCodingTasks(root, session).then(() => renderAfterInterview(root, session));
+    }
   }
 
   function setStatus(state: InterviewState) {

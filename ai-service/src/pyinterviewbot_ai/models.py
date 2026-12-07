@@ -48,7 +48,7 @@ IntegrityEventKind = Literal[
     "page_reload",
     "mic_device_change",
 ]
-IdentityStatus = Literal["verified", "failed", "pending", "not_performed"]
+IdentityStatus = Literal["verified", "failed", "pending", "incomplete", "not_performed"]
 ResumeClaimSource = Literal["request_claim", "resume_text", "resume_text_generic", "demo_seed", "none"]
 MAX_RUBRIC_SCORE = 4
 
@@ -122,6 +122,14 @@ class EvidenceUpdate(BaseModel):
         default="",
         description="What a strong answer would have included that this one did not",
     )
+    quote: str = Field(
+        default="",
+        max_length=600,
+        description=(
+            "Exact words copied from the candidate answer that best support this score; "
+            "never paraphrased"
+        ),
+    )
 
 
 class AgentTurnDecision(BaseModel):
@@ -153,6 +161,8 @@ class EvidenceRecord(BaseModel):
     missing: str = ""
     graded_by: GradedBy | None = None
     grader_model: str | None = None
+    quote: str = ""
+    quote_verified: bool | None = None
 
 
 class TurnAction(BaseModel):
@@ -216,6 +226,14 @@ class EvidenceCitation(BaseModel):
     confidence: Confidence | None = None
     missing: str = ""
     graded_by: GradedBy | None = None
+    quote_verified: bool | None = Field(
+        default=None,
+        description=(
+            "True: the quote is the exact span the grader cited, checked against the answer. "
+            "False: the grader cited words the candidate did not say, so the whole answer is "
+            "shown instead. None: no span was cited."
+        ),
+    )
     human_decision: Literal["confirm", "reject", "needs_more_evidence"] | None = None
 
 
@@ -313,6 +331,7 @@ class SessionReport(BaseModel):
     overall_uncertainty: Literal["low", "medium", "high"]
     question_scores: list[QuestionScore] = Field(default_factory=list)
     grading_methods: dict[str, int] = Field(default_factory=dict)
+    citation_check: dict[str, int] = Field(default_factory=dict)
     resume_claim_source: ResumeClaimSource | None = None
     coding_results: list[CodingResultSummary] = Field(default_factory=list)
     integrity: IntegritySummary | None = None
@@ -466,6 +485,19 @@ class CodeSubmissionRequest(BaseModel):
 
 class ConsentRequest(BaseModel):
     monitoring: bool
+
+
+class SelfIdRequest(BaseModel):
+    """Voluntary self-identification, used only for aggregate fairness checks."""
+
+    responses: dict[str, str] = Field(
+        default_factory=dict,
+        max_length=8,
+        description=(
+            "Any of gender, ethnicity, age_band, disability, veteran_status; "
+            "'prefer_not_to_say' is always accepted"
+        ),
+    )
 
 
 class IntegrityEvent(BaseModel):

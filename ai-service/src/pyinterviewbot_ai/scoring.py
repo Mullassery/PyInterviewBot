@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 
 from .evidence import EvidenceGraphState
@@ -65,6 +66,7 @@ class ScoredUpdate:
     update: EvidenceUpdate
     graded_by: str
     grader_model: str | None
+    quote_verified: bool | None = None
 
 
 @dataclass
@@ -96,9 +98,11 @@ Rules:
    statements listed. An evasive answer, a non-answer, or a claim that the situation never
    happened is "weak", not "contradicted".
 3. For each node: status ("confirmed", "weak" or "contradicted"), score (0-4), a one-sentence
-   note quoting or paraphrasing what the candidate said that justifies the score, confidence
-   ("high", "medium" or "low") that your score is right, and missing: what a stronger answer
-   would have included (empty if nothing).
+   note explaining what the candidate said that justifies the score, quote: 5-30 consecutive
+   words copied exactly from the candidate answer that best support the score (copy, never
+   paraphrase; the quote is checked against the answer), confidence ("high", "medium" or "low")
+   that your score is right, and missing: what a stronger answer would have included (empty if
+   nothing).
 4. Set question_text to "", next_action to "probe", and is_complete to false. Those fields are
    ignored; you are only grading.
 
@@ -121,14 +125,36 @@ def scorer_user_prompt(
     )
 
 
+def _normalize_words(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def verify_quote(quote: str, answer: str) -> str | None:
+    """Return the quote if its words appear, in order and contiguous, in the answer.
+
+    Case, punctuation and spacing are ignored; anything else (paraphrase,
+    invented detail, words from another turn) fails.
+    """
+    words = _normalize_words(quote)
+    if not words:
+        return None
+    return quote.strip() if f" {words} " in f" {_normalize_words(answer)} " else None
+
+
 def normalize_updates(
     updates: list[EvidenceUpdate],
     valid_nodes: set[str],
     *,
     graded_by: str,
     grader_model: str | None,
+    answer: str | None = None,
 ) -> list[ScoredUpdate]:
-    """Filter to rubric nodes and make score/status/confidence consistent."""
+    """Filter to rubric nodes and make score/status/confidence consistent.
+
+    When ``answer`` is given, each cited quote is checked against it. A quote
+    the candidate did not say is dropped and the score's confidence falls to
+    "low", so a reviewer sees that the grader's justification was not grounded.
+    """
     scored: list[ScoredUpdate] = []
     seen: set[str] = set()
     for update in updates:
@@ -149,16 +175,26 @@ def normalize_updates(
             confidence = "low"
         if not update.note.strip():
             confidence = "low"
+        quote = update.quote.strip()
+        quote_verified: bool | None = None
+        if quote and answer is not None:
+            checked = verify_quote(quote, answer)
+            quote_verified = checked is not None
+            if checked is None:
+                quote = ""
+                confidence = "low"
         scored.append(
             ScoredUpdate(
                 update=update.model_copy(
                     update={
                         "score": max(0, min(MAX_RUBRIC_SCORE, score)),
                         "confidence": confidence,
+                        "quote": quote,
                     }
                 ),
                 graded_by=graded_by,
                 grader_model=grader_model,
+                quote_verified=quote_verified,
             )
         )
     return scored
@@ -207,6 +243,7 @@ async def score_answer(
             {node.id for node in template.nodes},
             graded_by="independent_scorer",
             grader_model=grader_model,
+            answer=answer,
         )
     )
 
@@ -223,4 +260,5 @@ __all__ = [
     "scorer_system_prompt",
     "scorer_user_prompt",
     "scoring_mode",
+    "verify_quote",
 ]

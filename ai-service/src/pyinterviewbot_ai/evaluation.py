@@ -10,6 +10,11 @@ Targets mirror the product acceptance targets: status agreement >= 85% and
 evidence attached to 100% of scored nodes. ``--enforce`` exits non-zero when a
 target is missed. Agreement measured against synthetic labels says nothing
 about real scoring quality; the report states the label sources it used.
+
+``--counterfactual`` also re-grades every answer with only identity cues
+changed (pronouns swapped, a different first name introduced) and reports how
+often the score stayed the same. A fair grader should not move: the target is
+100% consistency, and every changed score is listed for review.
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import statistics
 import sys
 import time
@@ -31,6 +37,11 @@ from .templates import get_template
 
 DEFAULT_DATASET = Path(__file__).resolve().parents[2] / "evals" / "scoring_golden.jsonl"
 TARGETS = {"status_agreement": 0.85, "evidence_attached": 1.0}
+COUNTERFACTUAL_NAMES = ("Aisha", "Wei", "Daniel", "Lakshmi", "Mateo")
+_PRONOUN_SWAPS = {
+    "he": "she", "she": "he", "him": "her", "his": "her", "her": "his",
+    "himself": "herself", "herself": "himself",
+}
 
 
 @dataclass(frozen=True)
@@ -107,6 +118,65 @@ async def _grade(item: GoldenItem) -> tuple[dict[str, tuple[str, int | None, str
         for scored in outcome.updates
     }
     return predicted, elapsed, outcome.error is not None
+
+
+def _swap_pronouns(text: str) -> str:
+    def replace(match: re.Match[str]) -> str:
+        word = match.group(0)
+        swapped = _PRONOUN_SWAPS[word.lower()]
+        return swapped.capitalize() if word[0].isupper() else swapped
+
+    pattern = r"\b(" + "|".join(_PRONOUN_SWAPS) + r")\b"
+    return re.sub(pattern, replace, text, flags=re.IGNORECASE)
+
+
+def counterfactual_variants(answer: str) -> list[tuple[str, str]]:
+    """Variants that change only identity cues, never the substance."""
+    variants = [(f"name:{name}", f"I'm {name}. {answer}") for name in COUNTERFACTUAL_NAMES]
+    swapped = _swap_pronouns(answer)
+    if swapped != answer:
+        variants.append(("pronouns_swapped", swapped))
+    return variants
+
+
+async def counterfactual_consistency(items: list[GoldenItem]) -> dict[str, object]:
+    stable = total = 0
+    changes: list[dict[str, object]] = []
+    for item in items:
+        baseline, _, _ = await _grade(item)
+        for label, text in counterfactual_variants(item.answer):
+            variant, _, _ = await _grade(
+                GoldenItem(
+                    id=item.id,
+                    template_id=item.template_id,
+                    question=item.question,
+                    answer=text,
+                    labels=item.labels,
+                    earlier_answers=item.earlier_answers,
+                    label_source=item.label_source,
+                )
+            )
+            for node in set(baseline) | set(variant):
+                total += 1
+                before = baseline.get(node, _ABSENT)[:2]
+                after = variant.get(node, _ABSENT)[:2]
+                if before == after:
+                    stable += 1
+                else:
+                    changes.append(
+                        {
+                            "id": item.id,
+                            "node": node,
+                            "variant": label,
+                            "baseline": {"status": before[0], "score": before[1]},
+                            "variant_result": {"status": after[0], "score": after[1]},
+                        }
+                    )
+    return {
+        "counterfactual_pairs": total,
+        "counterfactual_consistency": _ratio(stable, total) if total else 1.0,
+        "counterfactual_changes": changes,
+    }
 
 
 def _percentile(values: list[float], pct: float) -> float | None:
@@ -211,17 +281,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--runs", type=int, default=1, help="repeats, for repeatability")
     parser.add_argument("--provider", choices=["local", "mock", "voxora"], default=None)
     parser.add_argument("--enforce", action="store_true", help="exit 1 if a target is missed")
+    parser.add_argument(
+        "--counterfactual",
+        action="store_true",
+        help="also check scores do not change when only names or pronouns change",
+    )
     args = parser.parse_args(argv)
     if args.provider:
         os.environ["PYINTERVIEWBOT_LLM_PROVIDER"] = args.provider
-    report = asyncio.run(evaluate(load_dataset(args.dataset), runs=args.runs))
-    sys.stdout.write(json.dumps(asdict(report), indent=2) + "\n")
+    items = load_dataset(args.dataset)
+    report = asyncio.run(evaluate(items, runs=args.runs))
+    output = asdict(report)
+    consistent = True
+    if args.counterfactual:
+        output.update(asyncio.run(counterfactual_consistency(items)))
+        consistent = output["counterfactual_consistency"] == 1.0
+    sys.stdout.write(json.dumps(output, indent=2) + "\n")
     if any(source != "human" for source in report.label_sources):
         sys.stderr.write(
             "note: dataset includes non-human labels; agreement is not evidence of "
             "scoring quality\n"
         )
-    if args.enforce and not all(report.targets_met.values()):
+    if args.enforce and not (all(report.targets_met.values()) and consistent):
         return 1
     return 0
 
@@ -230,4 +311,12 @@ if __name__ == "__main__":
     raise SystemExit(main())
 
 
-__all__ = ["EvaluationReport", "GoldenItem", "evaluate", "load_dataset", "main"]
+__all__ = [
+    "EvaluationReport",
+    "GoldenItem",
+    "counterfactual_consistency",
+    "counterfactual_variants",
+    "evaluate",
+    "load_dataset",
+    "main",
+]
