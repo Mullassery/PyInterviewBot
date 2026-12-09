@@ -120,5 +120,31 @@ before quoting agreement figures.
 five different first names introduced ("I'm Aisha. ...") and, where present,
 he/she pronouns swapped. It reports `counterfactual_consistency` (the share of
 node scores that did not move) and lists every change. The target is 100%;
-with `--enforce` anything less fails. The mock grader counts words, so the
-added name changes its scores: that is expected, and shows the check works.
+with `--enforce` anything less fails. `name_consistency` separately checks that
+the different names got the same result as each other. The mock grader counts
+words, so the added name changes its scores: that is expected, and shows the
+check works.
+
+Before grading, the candidate's identity is removed from what the grader
+sees (`redact_identity`); quote checks still use the full answer:
+
+- a leading self-introduction ("I'm Aisha.", "Hi, my name is Wei Zhang,") is
+  dropped, unless the "name" is an ordinary word ("I am Ok.");
+- the candidate's name from the interview metadata, and each part of it, is
+  replaced with `[candidate]` wherever it appears capitalized ("Thanks,
+  Aisha Okafor-Lee.", "as Aisha said").
+
+The check also adds the name as a sign-off at the end of each answer, and
+`--enforce` fails if any score moves, if different names score differently,
+or if a grade errors. Measured on the local `qwen3.5:9b` grader
+over the bundled set (2026-12-09):
+
+| Approach | Counterfactual consistency | Name consistency |
+|---|---|---|
+| No mitigation | 93.9% (4 name-specific score changes) | — |
+| Prompt rule "ignore names and introductions" | 64.3% (worse: the model attended to the introduction more) | — |
+| Remove the introduction before grading (current) | 100% | 100% |
+
+A name the interview metadata does not hold is only caught in a leading
+introduction. The dataset is small and synthetic, so rerun this check on real
+labelled answers before relying on it.

@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from .evidence import EvidenceGraphState
@@ -125,6 +126,50 @@ def scorer_user_prompt(
     )
 
 
+# A leading self-introduction ("Hi, I'm Priya Shah.", "My name is Wei.") says
+# nothing about competence but can sway a model, so it is removed before
+# grading. Measured with ``evaluation --counterfactual``: asking the model to
+# ignore names in the prompt made scores *less* stable, so this is done in code.
+_SELF_INTRO = re.compile(
+    r"""^\s*(?i:(?:hi|hello|hey)(?:\s+there)?[,!.]?\s+)?
+        (?i:i['\u2019]?m|i\s+am|my\s+name\s+is|this\s+is)\s+
+        (?P<name>[A-Z][\w'\-]*(?:\s+[A-Z][\w'\-]*){0,3})
+        \s*[.!,;:-]+\s*""",
+    re.VERBOSE,
+)
+# Capitalized words that follow "I'm" without being a name ("I am Ok.").
+_NOT_NAMES = frozenset(
+    "ok okay sure glad happy here back done sorry fine afraid not new also still "
+    "currently responsible working ready excited honest".split()
+)
+NAME_PLACEHOLDER = "[candidate]"
+
+
+def redact_self_introduction(answer: str) -> str:
+    """Drop a leading self-introduction; keep the rest of the answer as is."""
+    match = _SELF_INTRO.match(answer)
+    if match is None or match.group("name").split()[0].lower() in _NOT_NAMES:
+        return answer
+    stripped = answer[match.end() :]
+    return stripped if stripped.strip() else answer
+
+
+def redact_identity(answer: str, candidate_names: Sequence[str] = ()) -> str:
+    """Remove the candidate's name from what the grader sees.
+
+    A leading self-introduction is dropped. Known names (from the interview
+    metadata) are replaced wherever they appear as a capitalized whole word,
+    so a sign-off or "as Aisha said" does not reach the grader either.
+    """
+    text = redact_self_introduction(answer)
+    tokens = {name.strip() for name in candidate_names if name and name.strip()}
+    tokens |= {part for name in tokens for part in name.split() if len(part) > 1}
+    for token in sorted(tokens, key=len, reverse=True):
+        if token[:1].isupper():
+            text = re.sub(rf"(?<![\w'\-]){re.escape(token)}(?![\w'\-])", NAME_PLACEHOLDER, text)
+    return text
+
+
 def _normalize_words(text: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
 
@@ -208,6 +253,7 @@ async def score_answer(
     answer: str,
     earlier_answers: list[str],
     turn_number: int,
+    candidate_names: Sequence[str] = (),
 ) -> ScoringOutcome:
     """Run the independent grader. Never raises for provider failures: the
     interview continues and the failure is recorded for the report.
@@ -231,7 +277,12 @@ async def score_answer(
     try:
         decision = await model.decide(
             scorer_system_prompt(template),
-            scorer_user_prompt(question, answer, earlier_answers, graph),
+            scorer_user_prompt(
+                question,
+                redact_identity(answer, candidate_names),
+                [redact_identity(text, candidate_names) for text in earlier_answers],
+                graph,
+            ),
             context,
         )
     except Exception as exc:
@@ -249,6 +300,7 @@ async def score_answer(
 
 
 __all__ = [
+    "NAME_PLACEHOLDER",
     "SCORE_ANCHORS",
     "SCORING_MODES",
     "STATUS_SCORE_BANDS",
@@ -256,6 +308,8 @@ __all__ = [
     "ScoringConfigError",
     "ScoringOutcome",
     "normalize_updates",
+    "redact_identity",
+    "redact_self_introduction",
     "score_answer",
     "scorer_system_prompt",
     "scorer_user_prompt",

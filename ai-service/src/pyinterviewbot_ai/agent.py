@@ -370,6 +370,10 @@ async def take_turn(session_id: UUID, transcript: str) -> TurnResponse:
         ),
     )
     if separate:
+        # The grader never sees the candidate's name: it is removed from the
+        # answers wherever it appears (see scoring.redact_identity).
+        metadata = await db.get_interview_metadata(session_id) or {}
+        candidate_names = tuple(n for n in [metadata.get("candidate_name")] if n)
         decision, outcome = await asyncio.gather(
             interviewer_call,
             scoring.score_answer(
@@ -379,6 +383,7 @@ async def take_turn(session_id: UUID, transcript: str) -> TurnResponse:
                 answer=transcript,
                 earlier_answers=earlier_answers,
                 turn_number=turn_number,
+                candidate_names=candidate_names,
             ),
         )
     else:

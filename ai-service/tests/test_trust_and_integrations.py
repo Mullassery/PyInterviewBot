@@ -425,3 +425,87 @@ async def test_existing_database_gains_quote_columns() -> None:
         cursor = await conn.execute("PRAGMA table_info(evidence)")
         columns = {row[1] for row in await cursor.fetchall()}
     assert {"quote", "quote_verified"} <= columns
+
+
+async def test_counterfactual_skips_failed_grades(monkeypatch) -> None:
+    from pyinterviewbot_ai import evaluation
+
+    calls = {"n": 0}
+
+    async def flaky(item, names=()):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return {}, 1.0, True  # baseline failed
+        return {"n": ("confirmed", 3, "x")}, 1.0, False
+
+    monkeypatch.setattr(evaluation, "_grade", flaky)
+    item = evaluation.GoldenItem(
+        id="x", template_id="backend_engineer", question="q", answer="He did it.", labels={}
+    )
+    result = await evaluation.counterfactual_consistency([item, item])
+    assert result["counterfactual_errors"] == 1
+    assert result["counterfactual_changes"] == []
+    assert result["counterfactual_consistency"] == 1.0
+
+
+def test_self_introductions_are_redacted_before_grading() -> None:
+    from pyinterviewbot_ai.scoring import redact_self_introduction as redact
+
+    assert redact("I'm Aisha. We sharded by tenant.") == "We sharded by tenant."
+    assert redact("Hi, my name is Wei Zhang, I led it.") == "I led it."
+    assert redact("Hello! This is Mateo. Retries were idempotent.") == "Retries were idempotent."
+    assert redact("I'm confident we fixed it.") == "I'm confident we fixed it."
+    assert redact("I am the owner of that service.") == "I am the owner of that service."
+    assert redact("I'm Lakshmi.") == "I'm Lakshmi."  # nothing else left: keep as is
+
+
+async def test_name_consistency_separates_shared_drift_from_name_drift(monkeypatch) -> None:
+    from pyinterviewbot_ai import evaluation
+
+    async def grader(item, names=()):
+        if item.answer.startswith("I'm Wei."):
+            return {"n": ("confirmed", 4, "x")}, 1.0, False
+        if item.answer.startswith("I'm"):
+            return {"n": ("confirmed", 3, "x")}, 1.0, False
+        return {"n": ("confirmed", 3, "x")}, 1.0, False
+
+    monkeypatch.setattr(evaluation, "_grade", grader)
+    item = evaluation.GoldenItem(
+        id="x", template_id="backend_engineer", question="q", answer="We did it.", labels={}
+    )
+    result = await evaluation.counterfactual_consistency([item])
+    assert result["name_consistency"] == 0.0  # one name scored differently
+    assert [c["variant"] for c in result["counterfactual_changes"]] == ["name:Wei"]
+
+
+def test_known_names_are_redacted_anywhere_and_false_intros_kept() -> None:
+    from pyinterviewbot_ai.scoring import NAME_PLACEHOLDER, redact_identity
+
+    names = ("Aisha Okafor-Lee",)
+    assert redact_identity("We sharded it. Thanks, Aisha Okafor-Lee.", names) == (
+        f"We sharded it. Thanks, {NAME_PLACEHOLDER}."
+    )
+    assert redact_identity("As Aisha said, retries were capped.", names) == (
+        f"As {NAME_PLACEHOLDER} said, retries were capped."
+    )
+    # Lower-case words and other names are left alone.
+    assert redact_identity("aisha is not capitalized; Wei helped.", names) == (
+        "aisha is not capitalized; Wei helped."
+    )
+    # "I am Ok." is not an introduction.
+    assert redact_identity("I am Ok. Then we fixed it.") == "I am Ok. Then we fixed it."
+    assert redact_identity("I'm Aisha. We sharded.", names) == "We sharded."
+
+
+def test_enforce_fails_when_names_score_differently(monkeypatch, capsys) -> None:
+    from pyinterviewbot_ai import evaluation
+
+    async def grader(item, names=()):
+        score = 4 if "Wei" in item.answer else 3
+        return {"n": ("confirmed", score, "x")}, 1.0, False
+
+    monkeypatch.setattr(evaluation, "_grade", grader)
+    code = evaluation.main(["--counterfactual", "--enforce", "--provider", "mock"])
+    output = json.loads(capsys.readouterr().out)
+    assert output["name_consistency"] < 1.0
+    assert code == 1

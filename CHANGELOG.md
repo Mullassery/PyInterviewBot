@@ -16,7 +16,10 @@ pre-1.0 and does not yet follow Semantic Versioning strictly.
   evaluation data, and `GET /analytics/fairness` with selection rates,
   four-fifths impact ratios and score gaps (groups under 5 suppressed).
 - `evaluation --counterfactual` checks that scores do not change when only a
-  name or pronouns change.
+  name or pronouns change, and that different names score the same. The
+  candidate's name is removed before grading (a leading self-introduction,
+  and the known name wherever it appears), which took the local grader from
+  93.9% to 100% on this check.
 - Device-reuse integrity signal (consent-gated, keyed hashes only) for the
   same device appearing for different candidates.
 - Built-in identity verification through an external provider, with a

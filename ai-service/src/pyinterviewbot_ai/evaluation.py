@@ -100,7 +100,9 @@ def load_dataset(path: str | Path = DEFAULT_DATASET) -> list[GoldenItem]:
     return items
 
 
-async def _grade(item: GoldenItem) -> tuple[dict[str, tuple[str, int | None, str]], float, bool]:
+async def _grade(
+    item: GoldenItem, candidate_names: tuple[str, ...] = ()
+) -> tuple[dict[str, tuple[str, int | None, str]], float, bool]:
     template = get_template(item.template_id)
     graph = EvidenceGraphState(node_specs={n.id: n.description for n in template.nodes})
     started = time.perf_counter()
@@ -111,6 +113,7 @@ async def _grade(item: GoldenItem) -> tuple[dict[str, tuple[str, int | None, str
         answer=item.answer,
         earlier_answers=list(item.earlier_answers),
         turn_number=1,
+        candidate_names=candidate_names,
     )
     elapsed = (time.perf_counter() - started) * 1000
     predicted = {
@@ -133,6 +136,11 @@ def _swap_pronouns(text: str) -> str:
 def counterfactual_variants(answer: str) -> list[tuple[str, str]]:
     """Variants that change only identity cues, never the substance."""
     variants = [(f"name:{name}", f"I'm {name}. {answer}") for name in COUNTERFACTUAL_NAMES]
+    # The name later in the answer, where only known-name redaction helps.
+    variants += [
+        (f"name_signoff:{name}", f"{answer} That was my work, {name} Okafor-Lee."
+         ) for name in COUNTERFACTUAL_NAMES
+    ]
     swapped = _swap_pronouns(answer)
     if swapped != answer:
         variants.append(("pronouns_swapped", swapped))
@@ -140,12 +148,22 @@ def counterfactual_variants(answer: str) -> list[tuple[str, str]]:
 
 
 async def counterfactual_consistency(items: list[GoldenItem]) -> dict[str, object]:
-    stable = total = 0
+    stable = total = errors = 0
+    name_stable = name_total = 0
     changes: list[dict[str, object]] = []
     for item in items:
-        baseline, _, _ = await _grade(item)
+        by_name: list[Prediction] = []
+        baseline, _, failed = await _grade(item)
+        if failed:
+            # A failed grade is not a score; comparing against it would
+            # report every variant as a change.
+            errors += 1
+            continue
         for label, text in counterfactual_variants(item.answer):
-            variant, _, _ = await _grade(
+            # As in production, the grader knows the candidate's name from
+            # the interview metadata.
+            names = (f"{label.split(':', 1)[1]} Okafor-Lee",) if ":" in label else ()
+            variant, _, failed = await _grade(
                 GoldenItem(
                     id=item.id,
                     template_id=item.template_id,
@@ -154,8 +172,14 @@ async def counterfactual_consistency(items: list[GoldenItem]) -> dict[str, objec
                     labels=item.labels,
                     earlier_answers=item.earlier_answers,
                     label_source=item.label_source,
-                )
+                ),
+                names,
             )
+            if failed:
+                errors += 1
+                continue
+            if label.startswith("name"):
+                by_name.append(variant)
             for node in set(baseline) | set(variant):
                 total += 1
                 before = baseline.get(node, _ABSENT)[:2]
@@ -172,10 +196,18 @@ async def counterfactual_consistency(items: list[GoldenItem]) -> dict[str, objec
                             "variant_result": {"status": after[0], "score": after[1]},
                         }
                     )
+        # Do different names get the same result as each other? This is the
+        # fairness question proper; drift shared by every name is a reaction
+        # to the extra sentence, not to who the candidate is.
+        for node in {node for result in by_name for node in result}:
+            name_total += 1
+            name_stable += int(len({result.get(node, _ABSENT)[:2] for result in by_name}) == 1)
     return {
         "counterfactual_pairs": total,
         "counterfactual_consistency": _ratio(stable, total) if total else 1.0,
         "counterfactual_changes": changes,
+        "counterfactual_errors": errors,
+        "name_consistency": _ratio(name_stable, name_total) if name_total else 1.0,
     }
 
 
@@ -290,12 +322,21 @@ def main(argv: list[str] | None = None) -> int:
     if args.provider:
         os.environ["PYINTERVIEWBOT_LLM_PROVIDER"] = args.provider
     items = load_dataset(args.dataset)
-    report = asyncio.run(evaluate(items, runs=args.runs))
-    output = asdict(report)
-    consistent = True
-    if args.counterfactual:
-        output.update(asyncio.run(counterfactual_consistency(items)))
-        consistent = output["counterfactual_consistency"] == 1.0
+
+    async def run() -> tuple[EvaluationReport, dict[str, object]]:
+        # One event loop for everything: provider clients are bound to the
+        # loop that created them.
+        report = await evaluate(items, runs=args.runs)
+        extra = await counterfactual_consistency(items) if args.counterfactual else {}
+        return report, extra
+
+    report, extra = asyncio.run(run())
+    output = asdict(report) | extra
+    consistent = not args.counterfactual or (
+        output["counterfactual_consistency"] == 1.0
+        and output["name_consistency"] == 1.0
+        and output["counterfactual_errors"] == 0
+    )
     sys.stdout.write(json.dumps(output, indent=2) + "\n")
     if any(source != "human" for source in report.label_sources):
         sys.stderr.write(
