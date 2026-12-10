@@ -1,7 +1,7 @@
 # Security Vulnerability Audit - PyInterviewBot
 
 **Audit Date:** 2026-10-28
-**Repository:** `/Users/georgimullassery/Desktop/Projects/PyInterviewBot`
+**Repository:** `https://github.com/Mullassery/PyInterviewBot`
 **Scope:** ai-service source, live workflow routing, gateway request path, Python/Rust dependency locks
 
 ## Summary

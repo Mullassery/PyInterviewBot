@@ -1,6 +1,6 @@
 # Production Readiness Assessment: PyInterviewBot
 
-**Repository:** /Users/georgimullassery/Desktop/Projects/PyInterviewBot
+**Repository:** https://github.com/Mullassery/PyInterviewBot
 **Assessment Date:** 2026-10-27T06:21:16Z
 **Assessment Type:** Read-only audit (no source code modifications)
 
