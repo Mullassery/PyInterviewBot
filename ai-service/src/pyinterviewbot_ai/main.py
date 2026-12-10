@@ -651,7 +651,24 @@ async def synthesize(req: SynthesizeRequest) -> StreamingResponse:
     )
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    """Console entry point: serve the AI service with uvicorn."""
+    import argparse
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        pkg_version = version("pyinterviewbot-ai")
+    except PackageNotFoundError:
+        pkg_version = "unknown"
+    parser = argparse.ArgumentParser(
+        prog="pyinterviewbot-ai",
+        description="Serve the PyInterviewBot AI service (ASR, LLM, TTS) over HTTP.",
+    )
+    parser.add_argument("--host", default="127.0.0.1", help="interface to bind (default: 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=8000, help="port to listen on (default: 8000)")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {pkg_version}")
+    args = parser.parse_args(argv)
+
     import uvicorn
 
-    uvicorn.run("pyinterviewbot_ai.main:app", host="127.0.0.1", port=8000, reload=False)
+    uvicorn.run("pyinterviewbot_ai.main:app", host=args.host, port=args.port, reload=False)

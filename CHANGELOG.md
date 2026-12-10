@@ -6,6 +6,8 @@ pre-1.0 and does not yet follow Semantic Versioning strictly.
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-10
+
 ### Added (grounded scoring, fairness, identity and ATS connectors)
 
 - Every score now cites the candidate's exact words. The server checks each
@@ -105,6 +107,11 @@ See [`docs/SCORING.md`](docs/SCORING.md).
   (speech happens inside Voxora voice sessions).
 - Added `voxora_client.py` + `tests/test_voxora_client.py` pinning the
   ADR `voice-sessions` and `ai/decide` payload shapes.
+
+### Fixed
+
+- `pyinterviewbot-ai --help` prints usage instead of starting the server. The command takes `--host`, `--port` and `--version`; the defaults stay 127.0.0.1:8000.
+- The repo root builds the `pyinterviewbot-ai` package from `ai-service/src`, so `pip install git+https://github.com/Mullassery/PyInterviewBot` and `uv add git+…` install the service. Before, the root built an empty placeholder package that failed. CI checks that the root copy matches `ai-service/pyproject.toml`.
 
 ## [0.1.3] - 2026-10-28
 
