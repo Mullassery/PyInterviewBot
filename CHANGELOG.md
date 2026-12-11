@@ -6,6 +6,12 @@ pre-1.0 and does not yet follow Semantic Versioning strictly.
 
 ## [Unreleased]
 
+### Security
+
+- Updated `quinn-proto`, `quinn-udp`, `serde_json` and `url` to releases that fix
+  published advisories, `rustix` to 1.1.6, and `serde` from a yanked release.
+
+
 ## [0.1.4] - 2026-12-10
 
 ### Added (grounded scoring, fairness, identity and ATS connectors)
