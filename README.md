@@ -1,10 +1,11 @@
 # PyInterviewBot
 
-**A voice-first AI talent-assessment platform: the candidate hears a question, answers by voice, and experiences a conversation — behind the scenes the system transcribes, extracts evidence, and adapts.**
-
-[![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![PyPI](https://img.shields.io/pypi/v/pyinterviewbot-ai)](https://pypi.org/project/pyinterviewbot-ai/)
-[![CI](../PyInterviewBot/actions/workflows/ci.yml/badge.svg)](../PyInterviewBot/actions/workflows/ci.yml)
+[![CI](https://github.com/Mullassery/PyInterviewBot/actions/workflows/ci.yml/badge.svg)](https://github.com/Mullassery/PyInterviewBot/actions/workflows/ci.yml)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue)](https://www.python.org)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
+
+A voice-first AI talent-assessment platform: the candidate hears a question, answers by voice, and experiences a conversation. Behind the scenes the system transcribes, extracts evidence, and adapts.
 
 ## What it is
 
@@ -21,7 +22,7 @@ Traditional AI interviewer:  Ask → Answer → Score
 This platform:                Listen → Understand → Probe → Verify → Assess
 ```
 
-## Features
+## Features / Highlights
 
 - **Voice-first candidate experience.** Mic capture, playback, and a deliberately blank
   "listening…" screen; no transcript or score is ever surfaced to the candidate.
@@ -76,7 +77,7 @@ This platform:                Listen → Understand → Probe → Verify → Ass
   gateway protocol with real synthesized audio — real VAD, barge-in, transcription, agent
   turns, and evidence extraction, nothing mocked.
 
-## Multi-channel status
+### Multi-channel status
 
 | Channel capability | Status |
 |---|---|
@@ -96,7 +97,7 @@ Provider adapters require approved accounts, tenant permissions, public HTTPS
 webhooks, and live validation. See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the
 dependency-ordered plan and exact blockers.
 
-## Who it's for
+## Who it's for / Use cases
 
 - **Teams exploring voice-first AI interviewing** who want a genuinely end-to-end local
   reference implementation rather than a slide deck.
@@ -659,6 +660,33 @@ The ai-service exposes `POST /documents/parse` with `{"text": ..., "kind":
 "resume", "job_description": ...}`. PDF parsing is optional via `pypdf`.
 No network/LLM call is involved, so claims cannot be hallucinated.
 
+## Python SDKs and the Voxora bridge (opt-in)
+
+The supported integration path for Voxora-backed interviews is the two sibling
+Python packages: `voxora-sdk` wraps
+Voxora's HTTP contracts and signed webhooks, and
+`pyinterviewbot-sdk` wraps this
+repo's ai-service API and provides the optional `VoxoraInterviewBridge`
+(`pip install -e "pyinterviewbot-sdk[bridge]"` from a checkout; neither package is on PyPI yet). Both install independently;
+only the `[bridge]` extra depends on `voxora-sdk`. Design and constraints:
+[`docs/superpowers/specs/2026-11-22-voxora-python-sdk-integration-design.md`](docs/superpowers/specs/2026-11-22-voxora-python-sdk-integration-design.md).
+
+Standalone native voice (Rust gateway/runtime, local or mock providers) remains
+the default and is unchanged. Bridge mode is opt-in: it needs Voxora's
+per-event webhook dispatch and silent bridge agent, a granted contact consent
+record, and a matching webhook secret; default Voxora sessions still speak the
+mock agent's script. Neither SDK has been verified against live providers.
+
+Known in-repo caveats that **remain until separately fixed**: the existing
+`ai-service/src/pyinterviewbot_ai/voxora_client.py` path defaults to the
+unseeded model profile `interview_default` (set
+`PYINTERVIEWBOT_VOXORA_MODEL_PROFILE=default` to avoid Voxora's 501), and its
+health probe calls the `@health-probe` transcript endpoint (404, reported
+unhealthy) instead of `GET /api/v1/health`. The SDKs use `default` and the real
+health endpoint, but do not change this legacy client. Voxora still has no
+recording-download or usage-listing endpoint, and turn diagnostics require its
+compiled Rust extension.
+
 ## Usage
 
 **Don't have a working browser mic handy? Run the real pipeline anyway.**
@@ -735,42 +763,14 @@ candidate client. A dependency-audit job runs `cargo audit`, `npm audit`, and
 
 Other tools from the same family, for adjacent parts of the AI stack:
 
-- [PyInferenceManager](../PyInferenceManager) — multi-provider LLM inference orchestrator with cost/latency-aware routing and budget enforcement.
-- [PyAgentHound](../PyAgentHound) — debug AI systems by tracing execution, detecting failures, identifying root causes, and explaining bad agent results.
-- [PyStreamAI](../PyStreamAI) — ML deployment toolkit: canary/A-B routing, cost tracking, request scheduling, hot model reload, and ONNX Runtime inference.
-- [PyStreamMCP](../PyStreamMCP) — intelligence layer for AI agents: query planning, context discovery, and cost optimization.
-- [PyTokenCalc](../PyTokenCalc) — count tokens and estimate LLM costs across 20+ providers before you send a request.
+- [PyInferenceManager](https://github.com/Mullassery/PyInferenceManager) — multi-provider LLM inference orchestrator with cost/latency-aware routing and budget enforcement.
+- [PyAgentHound](https://github.com/Mullassery/PyAgentHound) — debug AI systems by tracing execution, detecting failures, identifying root causes, and explaining bad agent results.
+- [PyStreamAI](https://github.com/Mullassery/PyStreamAI) — ML deployment toolkit: canary/A-B routing, cost tracking, request scheduling, hot model reload, and ONNX Runtime inference.
+- [PyStreamMCP](https://github.com/Mullassery/PyStreamMCP) — intelligence layer for AI agents: query planning, context discovery, and cost optimization.
+- [PyTokenCalc](https://github.com/Mullassery/PyTokenCalc) — count tokens and estimate LLM costs across 20+ providers before you send a request.
 
-[Browse all projects →](../Mullassery-profile)
+[Browse all projects →](https://github.com/Mullassery)
 
 ## License
 
-Apache-2.0 — see [`LICENSE`](LICENSE).
-
-## Python SDKs and the Voxora bridge (opt-in)
-
-The supported integration path for Voxora-backed interviews is the two sibling
-Python packages: [`../voxora-sdk/README.md`](../voxora-sdk/README.md) wraps
-Voxora's HTTP contracts and signed webhooks, and
-[`../pyinterviewbot-sdk/README.md`](../pyinterviewbot-sdk/README.md) wraps this
-repo's ai-service API and provides the optional `VoxoraInterviewBridge`
-(`pip install -e "../pyinterviewbot-sdk[bridge]"`). Both install independently;
-only the `[bridge]` extra depends on `voxora-sdk`. Design and constraints:
-[`docs/superpowers/specs/2026-11-22-voxora-python-sdk-integration-design.md`](docs/superpowers/specs/2026-11-22-voxora-python-sdk-integration-design.md).
-
-Standalone native voice (Rust gateway/runtime, local or mock providers) remains
-the default and is unchanged. Bridge mode is opt-in: it needs Voxora's
-per-event webhook dispatch and silent bridge agent, a granted contact consent
-record, and a matching webhook secret; default Voxora sessions still speak the
-mock agent's script. Neither SDK has been verified against live providers.
-
-Known in-repo caveats that **remain until separately fixed**: the existing
-`ai-service/src/pyinterviewbot_ai/voxora_client.py` path defaults to the
-unseeded model profile `interview_default` (set
-`PYINTERVIEWBOT_VOXORA_MODEL_PROFILE=default` to avoid Voxora's 501), and its
-health probe calls the `@health-probe` transcript endpoint (404, reported
-unhealthy) instead of `GET /api/v1/health`. The SDKs use `default` and the real
-health endpoint, but do not change this legacy client. Voxora still has no
-recording-download or usage-listing endpoint, and turn diagnostics require its
-compiled Rust extension.
-
+This project is licensed under the [Apache License 2.0](LICENSE).
