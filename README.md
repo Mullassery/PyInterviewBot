@@ -789,6 +789,7 @@ PyInterviewBot is one of ten tools in the [LLM Tooling & Intelligence](https://g
 - Agent trace debugging: [PyAgentHound](https://github.com/Mullassery/PyAgentHound)
 - Consent decisions: [PyConsent](https://github.com/Mullassery/PyConsent)
 - Coordinating access and erasure across systems: [PyDSR](https://github.com/Mullassery/PyDSR)
+- General PII detection and redaction: [PyPrivacyCore](https://github.com/Mullassery/PyPrivacyCore)
 
 Where this repo's code still overlaps another tool's job, the owner's version is the reference and this repo will delegate to it.
 
@@ -806,7 +807,7 @@ Where this repo's code still overlaps another tool's job, the owner's version is
 - Removes candidate identity from answers before scoring (`scoring.redact_identity`), deletes a session with its transcript and evidence on request, and records a `ConsentRecorded` event.
 - Planned: store consent as a [PyConsent](https://github.com/Mullassery/PyConsent) record; expose session deletion as a [PyDSR](https://github.com/Mullassery/PyDSR) connector keyed by candidate rather than by session; and ship a [PyPrivacyCore](https://github.com/Mullassery/PyPrivacyCore) processing declaration.
 - Scoring candidates is automated decision-making in hiring. It needs a DPIA and GDPR Art. 22 safeguards (human review, a way to contest), and employment use is high-risk under the EU AI Act.
-- The family's privacy plumbing is planned to use [PyConsent](https://github.com/Mullassery/PyConsent) (consent decisions), [PyPrivacyCore](https://github.com/Mullassery/PyPrivacyCore) (records of processing, retention, DPIA screening) and [PyDSR](https://github.com/Mullassery/PyDSR) (access and erasure requests), shared with the MarTech tools.
+- The family's privacy plumbing is planned to use [PyConsent](https://github.com/Mullassery/PyConsent) (consent decisions), [PyPrivacyCore](https://github.com/Mullassery/PyPrivacyCore) (PII detection and redaction, records of processing, retention, DPIA screening) and [PyDSR](https://github.com/Mullassery/PyDSR) (access and erasure requests), shared with the MarTech tools.
 
 [Browse all projects →](https://github.com/Mullassery)
 
