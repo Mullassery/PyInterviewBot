@@ -759,15 +759,54 @@ for the gateway, `ruff` + `pytest` for `ai-service`, and `tsc` + `npm run build`
 candidate client. A dependency-audit job runs `cargo audit`, `npm audit`, and
 `pip-audit`. Python tests use mock providers and require no models or network.
 
-## Related projects
+## Part of LLM Tooling & Intelligence
 
-Other tools from the same family, for adjacent parts of the AI stack:
+PyInterviewBot is one of ten tools in the [LLM Tooling & Intelligence](https://github.com/Mullassery#llm-tooling--intelligence) family. Each tool runs on its own and owns one job. Shared contracts between them are being added; this section says plainly which connections exist today and which are planned.
 
-- [PyInferenceManager](https://github.com/Mullassery/PyInferenceManager) — multi-provider LLM inference orchestrator with cost/latency-aware routing and budget enforcement.
-- [PyAgentHound](https://github.com/Mullassery/PyAgentHound) — debug AI systems by tracing execution, detecting failures, identifying root causes, and explaining bad agent results.
-- [PyStreamAI](https://github.com/Mullassery/PyStreamAI) — ML deployment toolkit: canary/A-B routing, cost tracking, request scheduling, hot model reload, and ONNX Runtime inference.
-- [PyStreamMCP](https://github.com/Mullassery/PyStreamMCP) — intelligence layer for AI agents: query planning, context discovery, and cost optimization.
-- [PyTokenCalc](https://github.com/Mullassery/PyTokenCalc) — count tokens and estimate LLM costs across 20+ providers before you send a request.
+| Layer | Repo | Owns |
+|---|---|---|
+| Core infrastructure | [PyTokenCalc](https://github.com/Mullassery/PyTokenCalc) | Token counts, the price list, usage reconciliation |
+|  | [PyInferenceManager](https://github.com/Mullassery/PyInferenceManager) | Routing model calls across hosted and local providers |
+|  | [OpenAnchor](https://github.com/Mullassery/OpenAnchor) | Attributing token usage and cost inside your app |
+|  | [PyStreamAI](https://github.com/Mullassery/PyStreamAI) | Serving and deploying your own models |
+| Context engineering | [PyContextFold](https://github.com/Mullassery/PyContextFold) | Folding content to fit a token budget, with loss labels |
+|  | [PyStreamMCP](https://github.com/Mullassery/PyStreamMCP) | Query planning and source discovery for agents |
+|  | [PyStreamPDF](https://github.com/Mullassery/PyStreamPDF) | Turning PDFs into token-budgeted chunks |
+| RAG intelligence | [PyVectorHound](https://github.com/Mullassery/PyVectorHound) | Why retrieval is weak |
+| Agent observability | [PyAgentHound](https://github.com/Mullassery/PyAgentHound) | Why an agent run failed |
+| Applied AI | **PyInterviewBot** (this repo) | Voice AI interviews on local models |
+
+### What this repo owns
+
+**Owns**
+
+- The interview product: voice pipeline, interview flow, rubrics, scoring and recruiter review
+- Candidate data it collects, and deleting it
+
+**Does not own** (and who does)
+
+- General model routing: [PyInferenceManager](https://github.com/Mullassery/PyInferenceManager)
+- Agent trace debugging: [PyAgentHound](https://github.com/Mullassery/PyAgentHound)
+- Consent decisions: [PyConsent](https://github.com/Mullassery/PyConsent)
+- Coordinating access and erasure across systems: [PyDSR](https://github.com/Mullassery/PyDSR)
+
+Where this repo's code still overlaps another tool's job, the owner's version is the reference and this repo will delegate to it.
+
+### Works with today
+
+- No family member is called or imported today. LLM, ASR and TTS run on local Ollama, faster-whisper and Piper models.
+
+### Planned family integrations
+
+- Optionally route LLM calls through [PyInferenceManager](https://github.com/Mullassery/PyInferenceManager) to get budgets and `llm-usage.v1` records.
+- Send interview traces to [PyAgentHound](https://github.com/Mullassery/PyAgentHound) for debugging.
+
+### Privacy, PII and consent
+
+- Removes candidate identity from answers before scoring (`scoring.redact_identity`), deletes a session with its transcript and evidence on request, and records a `ConsentRecorded` event.
+- Planned: store consent as a [PyConsent](https://github.com/Mullassery/PyConsent) record; expose session deletion as a [PyDSR](https://github.com/Mullassery/PyDSR) connector keyed by candidate rather than by session; and ship a [PyPrivacyCore](https://github.com/Mullassery/PyPrivacyCore) processing declaration.
+- Scoring candidates is automated decision-making in hiring. It needs a DPIA and GDPR Art. 22 safeguards (human review, a way to contest), and employment use is high-risk under the EU AI Act.
+- The family's privacy plumbing is planned to use [PyConsent](https://github.com/Mullassery/PyConsent) (consent decisions), [PyPrivacyCore](https://github.com/Mullassery/PyPrivacyCore) (records of processing, retention, DPIA screening) and [PyDSR](https://github.com/Mullassery/PyDSR) (access and erasure requests), shared with the MarTech tools.
 
 [Browse all projects →](https://github.com/Mullassery)
 
