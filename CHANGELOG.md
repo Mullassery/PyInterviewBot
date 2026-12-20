@@ -6,6 +6,35 @@ pre-1.0 and does not yet follow Semantic Versioning strictly.
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-20
+
+The first PyPI release since 0.1.3; it includes 0.1.4, which was not published
+there. The PyPI package is the Python ai-service only. The gateway, the Teams
+adapter and the scripts come from this repository.
+
+### Added (Microsoft Teams, simulated tests only)
+
+- `teams-adapter`: schedule, move and cancel Teams interviews, remind and message
+  candidates, hold text interviews in a bot chat, and read transcripts and
+  attendance after a meeting. Not validated against a real tenant; see
+  `docs/TEAMS.md`.
+- Observed interviews: ai-service grades the transcript of a meeting that people
+  held. Citations give the meeting time of each quote, and reports flag missing
+  parts and uncertain speakers. New routes `POST /channels/{channel}/transcripts`,
+  `POST /channels/{channel}/transcripts/status` and
+  `GET`/`PUT /sessions/{id}/speakers`.
+- Teams setup: `scripts/teams_setup.ps1` prepares a tenant (not yet run),
+  `scripts/teams_app_package.py` builds the bot's Teams app, and `teams-check`
+  tests a connection against the real tenant.
+- `MeetingMediaTransport`, a contract for live participation. No provider
+  implements it; Teams is blocked on Microsoft's .NET media library.
+
+### Fixed
+
+- Deleting a session that has interview metadata no longer fails.
+- Scheduled calendar events no longer fail when Twilio is not configured.
+- The capability tables no longer claim that Teams can join meetings.
+
 ### Security
 
 - Updated `quinn-proto`, `quinn-udp`, `serde_json` and `url` to releases that fix

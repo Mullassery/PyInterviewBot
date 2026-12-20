@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 EvidenceStatus = Literal["confirmed", "weak", "contradicted", "not_addressed"]
 PriorityLevel = Literal["must_have", "important", "nice_to_have"]
@@ -146,8 +146,112 @@ class AgentTurnDecision(BaseModel):
 
 class TranscriptSegment(BaseModel):
     turn_number: int
-    speaker: Literal["ai", "candidate"]
+    speaker: Literal["ai", "candidate", "interviewer", "unknown"]
     text: str
+
+
+SpeakerRole = Literal["candidate", "interviewer", "unknown"]
+SpeakerConfidence = Literal["high", "medium", "none"]
+ObservedStatus = Literal["awaiting_transcript", "scoring", "scored", "unavailable"]
+TranscriptIssue = Literal[
+    "starts_late",
+    "ends_early",
+    "coverage_unverified",
+    "malformed_cues",
+    "unattributed_speech",
+    "roster_unavailable",
+]
+TranscriptUnavailableReason = Literal[
+    "permission_denied",
+    "transcripts_disabled",
+    "speaker_attribution_disabled",
+    "not_found",
+    "empty",
+    "consent_missing",
+    "consent_declined",
+    "meeting_cancelled",
+    "processing_failed",
+]
+
+
+class MeetingSegment(BaseModel):
+    """One timed utterance, as the meeting provider transcribed it."""
+
+    index: int = Field(ge=0)
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(ge=0)
+    speaker_label: str | None = Field(default=None, max_length=500)
+    role: SpeakerRole
+    basis: Literal[
+        "attendance_email", "display_name", "ambiguous_name", "no_match", "no_speaker_label"
+    ]
+    confidence: SpeakerConfidence
+    text: str = Field(min_length=1, max_length=50_000)
+
+
+class MeetingTranscript(BaseModel):
+    schema_version: Literal[1]
+    provider: str = Field(min_length=1, max_length=50)
+    transcript_id: str = Field(min_length=1, max_length=1_000)
+    started_at_ms: int | None = None
+    segments: list[MeetingSegment] = Field(min_length=1, max_length=50_000)
+    issues: list[TranscriptIssue] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _indexes_are_unique(self) -> MeetingTranscript:
+        if len({segment.index for segment in self.segments}) != len(self.segments):
+            raise ValueError("segment indexes must be unique")
+        return self
+
+
+class TranscriptDelivery(BaseModel):
+    external_id: str = Field(min_length=1, max_length=256)
+    consent_recorded: Literal[True]
+    transcript: MeetingTranscript
+
+
+class TranscriptStatusRequest(BaseModel):
+    external_id: str = Field(min_length=1, max_length=256)
+    reason: TranscriptUnavailableReason
+
+
+class TranscriptAccepted(BaseModel):
+    session_id: UUID
+    changed: bool
+
+
+class SpeakerSummary(BaseModel):
+    label: str | None
+    role: SpeakerRole
+    basis: str
+    confidence: SpeakerConfidence
+    segments: int
+
+
+class SpeakerMappingRequest(BaseModel):
+    label: str = Field(min_length=1, max_length=500)
+    role: SpeakerRole
+
+
+class MeetingSource(BaseModel):
+    """Where in the meeting a quote was said."""
+
+    transcript_id: str
+    start_ms: int
+    end_ms: int
+    speaker_confidence: SpeakerConfidence
+    text: str = Field(default="", exclude=True)
+
+
+class ObservedInterview(BaseModel):
+    status: ObservedStatus
+    reason: TranscriptUnavailableReason | None = None
+    updated_at: str
+    providers: list[str] = Field(default_factory=list)
+    transcripts: int = 0
+    issues: list[TranscriptIssue] = Field(default_factory=list)
+    unattributed_segments: int = 0
+    sources: dict[int, list[MeetingSource]] = Field(default_factory=dict, exclude=True)
 
 
 class EvidenceRecord(BaseModel):
@@ -235,6 +339,7 @@ class EvidenceCitation(BaseModel):
         ),
     )
     human_decision: Literal["confirm", "reject", "needs_more_evidence"] | None = None
+    meeting_source: MeetingSource | None = None
 
 
 class NodeAssessment(BaseModel):
@@ -336,6 +441,7 @@ class SessionReport(BaseModel):
     coding_results: list[CodingResultSummary] = Field(default_factory=list)
     integrity: IntegritySummary | None = None
     pipeline_stage: PipelineStage | None = None
+    observed: ObservedInterview | None = None
     human_review_required: bool = True
     decision_support_only: bool = True
     limitations: list[str] = Field(default_factory=list)
@@ -345,6 +451,14 @@ class ChannelSessionRequest(BaseModel):
     external_id: str = Field(min_length=1, max_length=256)
     template_id: str | None = None
     workflow_id: UUID | None = None
+    mode: Literal["conducted", "observed"] = Field(
+        default="conducted",
+        description=(
+            "conducted: the agent asks the questions. observed: people hold the interview "
+            "and a meeting transcript is delivered afterwards."
+        ),
+    )
+    candidate_name: str | None = Field(default=None, max_length=200)
 
 
 class ChannelSessionResponse(BaseModel):

@@ -149,6 +149,24 @@ impl CalendarClient {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn google_for_test(base_url: &str) -> Self {
+        Self {
+            http: reqwest::Client::new(),
+            google: Some(GoogleCalendarConfig {
+                access_token: Some("token".to_string()),
+                client_id: None,
+                client_secret: None,
+                refresh_token: None,
+                base_url: base_url.to_string(),
+                token_url: format!("{base_url}/token"),
+                calendar_id: "primary".to_string(),
+                cache: Mutex::new(None),
+            }),
+            outlook: None,
+        }
+    }
+
     pub fn providers(&self) -> Vec<&'static str> {
         let mut providers = Vec::new();
         if self.google.is_some() {
@@ -554,20 +572,7 @@ mod tests {
     fn rejects_invalid_time_range() {
         let mut req = request(CalendarProvider::Google);
         req.end = req.start;
-        let client = CalendarClient {
-            http: reqwest::Client::new(),
-            google: Some(GoogleCalendarConfig {
-                access_token: Some("token".to_string()),
-                client_id: None,
-                client_secret: None,
-                refresh_token: None,
-                base_url: "https://example.test".to_string(),
-                token_url: "https://example.test/token".to_string(),
-                calendar_id: "primary".to_string(),
-                cache: Mutex::new(None),
-            }),
-            outlook: None,
-        };
+        let client = CalendarClient::google_for_test("https://example.test");
         assert!(tokio::runtime::Runtime::new()
             .unwrap()
             .block_on(client.create_event(&req))

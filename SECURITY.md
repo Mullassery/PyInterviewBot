@@ -98,6 +98,10 @@ None of this is "planned to be fixed" on any timeline — it is simply not
 built. Treat this software as a local development/demo artifact only
 until this section changes.
 
+- **Microsoft Teams is tested against simulated endpoints only.** Its controls and
+  open risks are in [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md#microsoft-teams).
+  Client secrets are read from the environment; certificates are not supported yet.
+
 ## Threat model and required controls
 
 See [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md) for the asset/trust

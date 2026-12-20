@@ -171,10 +171,10 @@ vendor.
 | Twilio | yes | yes | yes | yes | yes | no | yes | no | no | no | no |
 | Vapi | yes | yes | yes | no | no | yes | yes | no | no | no | yes |
 | WhatsApp | no | no | no | yes | yes | no | yes | no | no | no | no |
-| Teams | no | no | no | no | no | no | no | no | no | yes | no |
+| Teams | no | no | no | no | no | no | yes | no | no | no | no |
 
-Teams remains scheduling-only (`teamsForBusiness` online meeting creation via
-Graph); it does not join meetings or ingest Teams transcripts. WhatsApp live
+Teams provides transcripts after a meeting through its own adapter
+([`TEAMS.md`](TEAMS.md)); it does not join meetings and creates no call records. WhatsApp live
 calling is unsupported/unverified; voice notes are a separate asynchronous
 transport.
 

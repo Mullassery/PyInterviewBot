@@ -19,6 +19,7 @@ from . import (
     db,
     documents,
     integrity,
+    observed,
     pipeline,
     providers,
     rate_limit,
@@ -50,10 +51,15 @@ from .models import (
     SessionListItem,
     SessionReport,
     SessionSummary,
+    SpeakerMappingRequest,
+    SpeakerSummary,
     StartSessionRequest,
     StartSessionResponse,
     SynthesizeRequest,
     TranscribeResponse,
+    TranscriptAccepted,
+    TranscriptDelivery,
+    TranscriptStatusRequest,
     TurnRequest,
     TurnResponse,
 )
@@ -100,6 +106,7 @@ def _rate_limit_key(request: Request) -> str:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await db.init_db()
+    grader = asyncio.create_task(observed.scoring_loop(60))
     dispatcher = None
     interval = float(os.environ.get("PYINTERVIEWBOT_WEBHOOK_INTERVAL_S", "30") or 0)
     if interval > 0 and os.environ.get("PYINTERVIEWBOT_WEBHOOK_DISPATCH", "auto") == "auto":
@@ -107,6 +114,7 @@ async def lifespan(_app: FastAPI):
     try:
         yield
     finally:
+        grader.cancel()
         if dispatcher is not None:
             dispatcher.cancel()
 
@@ -201,6 +209,8 @@ async def turn(
             raise HTTPException(status_code=403, detail="invalid session token")
     elif _require_session_token():
         raise HTTPException(status_code=403, detail="session token required")
+    if await observed.is_observed(session_id):
+        raise HTTPException(status_code=409, detail="people hold this interview")
     try:
         return await agent.take_turn(session_id, req.transcript)
     except ValueError as exc:
@@ -221,6 +231,8 @@ async def channel_session(
             req.workflow_id,
             owner_subject=principal.subject,
             allow_cross_tenant=principal.has_role("admin"),
+            observed=req.mode == "observed",
+            candidate_name=req.candidate_name,
         )
     except workflow_routing.WorkflowRoutingError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -249,6 +261,75 @@ async def channel_message(
         )
     except channels.ChannelError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@app.post(
+    "/channels/{channel}/transcripts", response_model=TranscriptAccepted, status_code=202
+)
+async def channel_transcript(
+    channel: str,
+    req: TranscriptDelivery,
+    principal: Annotated[Principal, Depends(require_tenant_auth)],
+) -> TranscriptAccepted:
+    """Store a meeting transcript; grading runs in the background."""
+    try:
+        session_id, changed = await observed.receive_transcript(
+            channel, req.external_id, req.transcript, owner_subject=principal.subject
+        )
+    except channels.ChannelError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return TranscriptAccepted(session_id=session_id, changed=changed)
+
+
+@app.post(
+    "/channels/{channel}/transcripts/status",
+    response_model=TranscriptAccepted,
+    status_code=202,
+)
+async def channel_transcript_status(
+    channel: str,
+    req: TranscriptStatusRequest,
+    principal: Annotated[Principal, Depends(require_tenant_auth)],
+) -> TranscriptAccepted:
+    try:
+        session_id = await observed.transcript_unavailable(
+            channel, req.external_id, req.reason, owner_subject=principal.subject
+        )
+    except channels.ChannelError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return TranscriptAccepted(session_id=session_id, changed=True)
+
+
+@app.get("/sessions/{session_id}/speakers", response_model=list[SpeakerSummary])
+async def session_speakers(
+    session_id: UUID,
+    principal: Annotated[Principal, Depends(require_tenant_auth)],
+) -> list[SpeakerSummary]:
+    await authorized_session(session_id, principal)
+    return await observed.speakers(session_id)
+
+
+@app.put("/sessions/{session_id}/speakers", response_model=list[SpeakerSummary])
+async def map_session_speaker(
+    session_id: UUID,
+    req: SpeakerMappingRequest,
+    principal: Annotated[Principal, Depends(require_tenant_auth)],
+) -> list[SpeakerSummary]:
+    """Say who a transcript speaker was. Answers are graded again."""
+    row = await authorized_session(session_id, principal)
+    try:
+        await observed.map_speaker(session_id, req.label, req.role, principal.subject)
+    except channels.ChannelError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    await db.record_ai_audit(
+        action="transcript.map_speaker",
+        actor_subject=principal.subject,
+        tenant_subject=row["owner_subject"],
+        target_type="session",
+        target_id=str(session_id),
+        details={"role": req.role},
+    )
+    return await observed.speakers(session_id)
 
 
 @app.get("/sessions", response_model=list[SessionListItem])
@@ -307,6 +388,9 @@ async def _session_report(session_id: UUID, row) -> SessionReport:
         template = workflow_routing.session_template(row)
     except ValueError:
         template = templates.get_template()
+    # Read first: grading may finish while we load, and a report must not say
+    # "scored" next to evidence that was read before the last grade.
+    meeting = await observed.load(session_id)
     transcript = await db.get_transcript(session_id)
     return report.build_report(
         session_id=session_id,
@@ -321,6 +405,7 @@ async def _session_report(session_id: UUID, row) -> SessionReport:
         coding_results=await assessments.summaries(session_id, template),
         integrity=await integrity.summarize(session_id, row["owner_subject"], transcript),
         pipeline_stage=pipeline.current_stage(row),
+        observed=meeting,
     )
 
 

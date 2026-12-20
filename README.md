@@ -89,9 +89,9 @@ This platform:                Listen → Understand → Probe → Verify → Ass
 | WhatsApp text interviews | **Implemented, not live-verified** |
 | WhatsApp voice-note interviews | **Implemented, not live-verified** |
 | WhatsApp live voice calls | **Blocked / unverified** |
-| Microsoft Teams scheduling | **Partial — Outlook/Graph event + Teams join URL; not live-verified** |
-| Microsoft Teams transcript evaluation | **Not implemented** |
-| Teams autonomous live participation | **Blocked / unverified** |
+| Microsoft Teams scheduling, reminders and bot chat | **Implemented, simulated tests only; not live-verified** |
+| Microsoft Teams transcript evaluation | **Implemented, simulated tests only; not live-verified** |
+| Teams autonomous live participation | **Blocked — see [`docs/RUSTY_TEAMS_AUDIT.md`](docs/RUSTY_TEAMS_AUDIT.md)** |
 
 Provider adapters require approved accounts, tenant permissions, public HTTPS
 webhooks, and live validation. See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the
@@ -118,7 +118,7 @@ dependency-ordered plan and exact blockers.
   safeguards. See [`SECURITY.md`](SECURITY.md) and
   [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md).
 - **Not a general-purpose Python library.** `ai-service` is published on PyPI as
-  [`pyinterviewbot-ai` 0.1.3](https://pypi.org/project/pyinterviewbot-ai/) (Python 3.11+),
+  [`pyinterviewbot-ai` 0.1.5](https://pypi.org/project/pyinterviewbot-ai/) (Python 3.11+),
   but installing it alone still expects local model configuration. Run it from this repo
   unless you specifically want that.
 - **No live E2E in CI.** CI runs deterministic mock-provider tests; the real integration
@@ -126,13 +126,13 @@ dependency-ordered plan and exact blockers.
 
 ## Project status
 
-**Working MVP / early prototype.** Version 0.1.3 plus the 2026-10-28 tenant-isolation and
+**Working MVP / early prototype.** Version 0.1.5, including the 2026-10-28 tenant-isolation and
 multi-channel work. The local web voice path, deterministic mock path, native Rust
 runtime, recording controls, channel-neutral API, scheduler, reminders, Twilio
 voice/Media Streams, WhatsApp text/voice-note intake, and Google/Outlook event
 creation are implemented and locally tested. Live Twilio/WhatsApp/Google/Microsoft
-validation remains pending, and Teams transcript/live-bot integration is not
-implemented. Enterprise IAM/RBAC (per-tenant OIDC, SAML 2.0, SCIM 2.0,
+validation remains pending. The [Teams adapter](docs/TEAMS.md) is tested against
+simulated Microsoft endpoints only, and cannot join meetings. Enterprise IAM/RBAC (per-tenant OIDC, SAML 2.0, SCIM 2.0,
 group-to-role mapping, and an admin console) is designed but not implemented;
 see the
 [tenant IAM/RBAC design](docs/superpowers/specs/2026-10-28-tenant-iam-rbac-design.md).
@@ -149,7 +149,7 @@ Prerequisites:
 - [Ollama](https://ollama.com) running locally, with `ollama pull qwen2.5:7b-instruct`
 - `ffmpeg` on your PATH (used by the integration test script for resampling)
 
-Published release: [`pyinterviewbot-ai` 0.1.3](https://pypi.org/project/pyinterviewbot-ai/) (Python 3.11+). It contains the ASR/LLM/TTS service only; the repo checkout remains the supported path because local model configuration is required.
+Published release: [`pyinterviewbot-ai` 0.1.5](https://pypi.org/project/pyinterviewbot-ai/) (Python 3.11+). It contains the ASR/LLM/TTS service only; the repo checkout remains the supported path because local model configuration is required.
 
 ```bash
 # 1. Pull the LLM
@@ -496,6 +496,23 @@ events use `POST /schedules` with `"action":"calendar_event"` and a payload
 matching the event request. Live Google/Microsoft validation requires OAuth
 client configuration and tenant consent; no live calendar API call has been run.
 
+## Microsoft Teams
+
+The Teams adapter schedules interviews with a calendar invitation, reminds
+candidates, holds text interviews in a bot chat, and grades the transcript of a
+meeting that people held, with quotes linked to meeting times. Transcripts need
+recorded consent. Setup, API, limits and the live validation steps are in
+[`docs/TEAMS.md`](docs/TEAMS.md).
+
+- **For AI voice interviews, use the web interview.** The AI cannot join a Teams
+  call.
+- **Use Teams for interviews that people hold**, once the adapter has passed
+  validation in a real tenant. So far it has only simulated tests.
+- **Rusty Teams is not a good base for interviews.** It is an unofficial desktop
+  client that depends on a person's browser session, and its calls are unstable.
+  The adapter uses official Microsoft APIs instead. See the
+  [audit](docs/RUSTY_TEAMS_AUDIT.md#is-rusty-teams-good-for-interviews).
+
 ## Scheduled outbound actions
 
 A durable SQLite-backed scheduler sends WhatsApp messages or starts Twilio calls
@@ -574,8 +591,8 @@ curl -X POST http://127.0.0.1:8000/channels/twilio_voice/messages \
 Supported channel identifiers: `web`, `twilio_voice`, `whatsapp_text`,
 `whatsapp_voice_note`, `teams`. The shared domain and durable mapping are
 implemented. Twilio voice/Media Streams and WhatsApp text/voice-note adapters are
-implemented but not live-verified; Teams event/join-URL creation is partial, and
-Teams transcript/live participation remains pending. See
+implemented but not live-verified, and so is the Teams adapter; live Teams
+participation is blocked. See [`docs/TEAMS.md`](docs/TEAMS.md) and
 [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Templates, reports, and human review
@@ -740,7 +757,8 @@ docs/
   for real models.
 - Live Twilio voice/Media Streams, WhatsApp, Google Calendar, and Microsoft Graph
   verification with approved accounts and public HTTPS/WSS endpoints.
-- Teams transcript evaluation and autonomous live Teams participation.
+- Teams validation in a sandbox and a live tenant; autonomous live Teams
+  participation.
 - Live managed-call provider verification (workflow is contract-tested only).
 
 **Rejected / deferred:**

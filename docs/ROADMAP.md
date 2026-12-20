@@ -259,3 +259,15 @@ wording already).
 - Prompt-injection-resistant practice tricks don't apply to screening: our
   `_safe_question` + compliance patterns remain the sanctioned prompt layer;
   do not copy practice-tool softness into audit-grade boundaries.
+
+## Microsoft Teams (2026-12-19)
+
+| Item | State |
+|---|---|
+| Scheduling, reminders, bot chat, transcripts to evidence | Built; simulated tests only |
+| Validate in a sandbox tenant, then a live one | Next. Needs a tenant and an admin; steps in [`TEAMS.md`](TEAMS.md#live-validation) |
+| Confirm the call event payload | Part of validation |
+| Certificate or managed identity instead of a client secret | Before production |
+| Live roster through encrypted notifications | Only if a user needs it |
+| Shared store for more than one gateway | With the rest of the gateway |
+| Live participation | Blocked. Needs a .NET media bot on Windows in Azure and compliance recording approval |

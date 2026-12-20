@@ -16,7 +16,9 @@ from .models import (
     EvidenceCitation,
     EvidenceRecord,
     IntegritySummary,
+    MeetingSource,
     NodeAssessment,
+    ObservedInterview,
     PrioritySetting,
     QuestionScore,
     RedFlag,
@@ -26,6 +28,7 @@ from .models import (
     TurnAction,
 )
 from .providers.base import EvidenceNodeSpec
+from .scoring import verify_quote
 from .templates import InterviewTemplate
 
 _STRENGTH = {"confirmed": 3, "weak": 1, "contradicted": 0}
@@ -60,10 +63,12 @@ def _question_for_turn(
     transcript: list[TranscriptSegment], answer_turn: int
 ) -> str:
     """Return the interviewer text that a candidate answer on ``answer_turn`` answered."""
-    for segment in transcript:
-        if segment.turn_number == answer_turn - 1 and segment.speaker == "ai":
-            return segment.text[:500]
-    return ""
+    asked = [
+        segment.text
+        for segment in transcript
+        if segment.turn_number == answer_turn - 1 and segment.speaker in ("ai", "interviewer")
+    ]
+    return " ".join(asked)[:500]
 
 
 def _uncertainty_for(
@@ -94,6 +99,112 @@ def _citation_quote(record: EvidenceRecord, transcript: list[TranscriptSegment])
     return _quote_for_turn(transcript, record.turn_number)
 
 
+def _meeting_source(
+    record: EvidenceRecord, observed: ObservedInterview | None
+) -> MeetingSource | None:
+    """Return the utterance that contains the quote, else the span of the whole answer."""
+    spoken = observed.sources.get(record.turn_number) if observed else None
+    if not spoken or record.graded_by == "code_tests":
+        return None
+    if record.quote_verified and record.quote:
+        for source in spoken:
+            if verify_quote(record.quote, source.text):
+                return source
+    # An answer can run from one transcript into the next. Offsets restart
+    # there, so the span covers the part in the first one.
+    first = spoken[0]
+    same = [source for source in spoken if source.transcript_id == first.transcript_id]
+    return first.model_copy(
+        update={
+            "end_ms": max(source.end_ms for source in same),
+            "speaker_confidence": (
+                "medium"
+                if any(source.speaker_confidence != "high" for source in spoken)
+                else "high"
+            ),
+        }
+    )
+
+
+_UNAVAILABLE = {
+    "permission_denied": "The meeting provider refused access to the transcript.",
+    "transcripts_disabled": "Transcript access is turned off in the meeting tenant.",
+    "speaker_attribution_disabled": (
+        "The meeting tenant hides speaker names, so answers cannot be attributed or graded."
+    ),
+    "not_found": "The meeting has no transcript.",
+    "empty": "The meeting transcript contains no speech.",
+    "consent_missing": "The candidate's consent is not recorded, so no transcript was fetched.",
+    "consent_declined": "The candidate declined consent. Transcript data was removed.",
+    "meeting_cancelled": "The meeting was cancelled.",
+    "processing_failed": "The meeting transcript could not be read.",
+}
+_ISSUES = {
+    "starts_late": ("medium", "Part of the meeting before or between transcripts is missing."),
+    "ends_early": ("medium", "The transcript stops before the meeting ended."),
+    "malformed_cues": ("medium", "Some transcript entries could not be read and are missing."),
+    "coverage_unverified": (
+        "low",
+        "No attendance data was available, so missing parts cannot be ruled out.",
+    ),
+}
+
+
+def _observed_red_flags(
+    observed: ObservedInterview,
+    transcript: list[TranscriptSegment],
+    reviews: list[ReviewCorrection],
+) -> list[RedFlag]:
+    found: list[tuple[str, str, str]] = []
+    if observed.reason:
+        found.append(("transcript_unavailable", "high", _UNAVAILABLE[observed.reason]))
+    elif observed.status == "awaiting_transcript":
+        found.append(("transcript_pending", "low", "No meeting transcript has arrived yet."))
+    if observed.status == "scoring":
+        found.append(("scoring_in_progress", "low", "Some answers have not been graded yet."))
+    found.extend(
+        (f"transcript_{issue}", *_ISSUES[issue]) for issue in observed.issues if issue in _ISSUES
+    )
+    if observed.unattributed_segments:
+        found.append(
+            (
+                "speakers_unidentified",
+                "medium",
+                f"{observed.unattributed_segments} transcript entries have no identified "
+                "speaker and were not graded. Identify the speaker to include them.",
+            )
+        )
+    if any(
+        source.speaker_confidence == "medium"
+        for spoken in observed.sources.values()
+        for source in spoken
+    ):
+        found.append(
+            (
+                "candidate_matched_by_name",
+                "medium",
+                "Answers were attributed to the candidate by display name only. "
+                "Check that the right person was speaking.",
+            )
+        )
+    if transcript and not observed.sources:
+        found.append(
+            ("no_candidate_speech", "high", "No speech was attributed to the candidate.")
+        )
+    if any(review.created_at < observed.updated_at for review in reviews):
+        found.append(
+            (
+                "evidence_changed_after_review",
+                "high",
+                "The transcript or its speakers changed after a review. Review it again.",
+            )
+        )
+    return [
+        RedFlag(code=code, severity=severity, message=message, source="session")
+        for code, severity, message in found
+    ]
+
+
 def _citation_check(evidence: list[EvidenceRecord]) -> dict[str, int]:
     graded = [r for r in evidence if r.graded_by != "code_tests"]
     return {
@@ -109,6 +220,7 @@ def _assess_node(
     evidence: list[EvidenceRecord],
     reviews: list[ReviewCorrection],
     priority_map: dict[str, PrioritySetting],
+    observed: ObservedInterview | None = None,
 ) -> NodeAssessment:
     records = [record for record in evidence if record.node == node.id]
     latest = records[-1] if records else None
@@ -130,6 +242,7 @@ def _assess_node(
             confidence=record.confidence,
             missing=record.missing,
             graded_by=record.graded_by,
+            meeting_source=_meeting_source(record, observed),
         )
         for record in records
     ]
@@ -298,6 +411,7 @@ def _question_scores(
     transcript: list[TranscriptSegment],
     evidence: list[EvidenceRecord],
     turn_actions: list[TurnAction],
+    observed: bool = False,
 ) -> list[QuestionScore]:
     actions = {action.turn_number: action for action in turn_actions}
     rows: list[QuestionScore] = []
@@ -320,7 +434,9 @@ def _question_scores(
                     for record in evidence
                     if record.turn_number == answer_turn
                 },
-                scored=not (answer_action and answer_action.scoring_error),
+                scored=(
+                    not answer_action.scoring_error if answer_action else not observed
+                ),
             )
         )
     return rows
@@ -360,12 +476,13 @@ def build_report(
     coding_results: list[CodingResultSummary] | None = None,
     integrity: IntegritySummary | None = None,
     pipeline_stage: str | None = None,
+    observed: ObservedInterview | None = None,
 ) -> SessionReport:
     reviews = reviews or []
     turn_actions = turn_actions or []
     priority_map = {item.node: item for item in (priorities or [])}
     assessments = [
-        _assess_node(node, transcript, evidence, reviews, priority_map)
+        _assess_node(node, transcript, evidence, reviews, priority_map, observed)
         for node in template.nodes
     ]
 
@@ -384,6 +501,8 @@ def build_report(
     red_flags = _build_red_flags(
         assessments, transcript, is_complete, turn_actions, resume_claim_source
     )
+    if observed is not None:
+        red_flags.extend(_observed_red_flags(observed, transcript, reviews))
     grading_methods = Counter(record.graded_by or "unrecorded" for record in evidence)
     for record in evidence:
         if record.quote_verified is False:
@@ -443,13 +562,16 @@ def build_report(
         overall_uncertainty=_overall_uncertainty(
             coverage, contradictions, high_count, total
         ),
-        question_scores=_question_scores(transcript, evidence, turn_actions),
+        question_scores=_question_scores(
+            transcript, evidence, turn_actions, observed is not None
+        ),
         grading_methods=dict(grading_methods),
         citation_check=_citation_check(evidence),
         resume_claim_source=resume_claim_source,
         coding_results=coding_results or [],
         integrity=integrity,
         pipeline_stage=pipeline_stage,
+        observed=observed,
         limitations=[
             "Evidence strength is a rubric label, not a hiring recommendation.",
             (
@@ -476,6 +598,16 @@ def build_report(
                 "and approach need a reviewer to read the stored submission."
             ),
             "A human reviewer must confirm or reject evidence before any employment decision.",
+            *(
+                [
+                    (
+                        "People held this interview. Quotes come from the meeting provider's "
+                        "automatic transcript, which can mishear words and speakers."
+                    )
+                ]
+                if observed is not None
+                else []
+            ),
         ],
     )
 

@@ -72,8 +72,14 @@ impl CallProvider {
                 final_transcripts: true,
                 ..CallCapabilities::default()
             },
-            // Teams scheduling exists; joining and transcript ingestion do not.
-            Self::Teams => CallCapabilities::default(),
+            // Post-meeting transcripts only. `messaging` stays false because it
+            // selects a provider for WhatsApp text, which Teams cannot carry.
+            // Joining is blocked; see docs/RUSTY_TEAMS_AUDIT.md.
+            Self::Teams => CallCapabilities {
+                final_transcripts: true,
+                meeting_transcripts: true,
+                ..CallCapabilities::default()
+            },
         }
     }
 }
@@ -607,7 +613,9 @@ mod tests {
         assert!(CallProvider::Twilio.capabilities().outbound_telephony);
         assert!(!CallProvider::WhatsApp.capabilities().outbound_telephony);
         assert!(CallProvider::Vapi.capabilities().streaming_transcripts);
-        assert!(!CallProvider::Teams.capabilities().meeting_transcripts);
+        let teams = CallProvider::Teams.capabilities();
+        assert!(teams.meeting_transcripts);
+        assert!(!teams.meeting_join && !teams.messaging);
     }
 
     #[test]

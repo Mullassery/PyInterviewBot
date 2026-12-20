@@ -2204,6 +2204,7 @@ mod tests {
             scheduler: None,
             calendar: None,
             audit: None,
+            teams: None,
         }
     }
 

@@ -30,6 +30,9 @@ ai-service/models/*.onnx.json
 # Env
 .env
 .env.local
+teams.env
+teams.json
+teams-app.zip
 
 graphify-out/
 

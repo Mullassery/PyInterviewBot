@@ -70,7 +70,11 @@ async def start_or_resume(
     *,
     owner_subject: str,
     allow_cross_tenant: bool = False,
+    observed: bool = False,
+    candidate_name: str | None = None,
 ) -> ChannelSessionResponse:
+    from .observed import ObservedError, is_observed
+
     validate_channel(channel)
     existing = await db.get_channel_session(owner_subject, channel, external_id)
     if existing:
@@ -81,6 +85,8 @@ async def start_or_resume(
             and not allow_cross_tenant
         ):
             raise ChannelNotFoundError("channel session points to a deleted interview")
+        if await is_observed(session_id) != observed:
+            raise ObservedError("this interview was started in another mode")
         return ChannelSessionResponse(
             channel=channel,
             external_id=external_id,
@@ -99,6 +105,8 @@ async def start_or_resume(
         owner_subject=owner_subject,
         allow_cross_tenant=allow_cross_tenant,
         source=f"channel:{channel}",
+        observed=observed,
+        candidate_name=candidate_name,
     )
     session_id = result.session_id
     template = result.template_id
@@ -139,6 +147,8 @@ async def submit_message(
     owner_subject: str,
     allow_cross_tenant: bool = False,
 ) -> ChannelMessageResponse:
+    from .observed import ObservedError, is_observed
+
     validate_channel(channel)
     existing_event = await db.get_channel_event(owner_subject, channel, event_id)
     if existing_event:
@@ -160,6 +170,9 @@ async def submit_message(
         raise ChannelNotFoundError("unknown interview session")
     if bool(row["is_complete"]):
         raise ChannelCompleteError("interview is already complete")
+
+    if await is_observed(session_id):
+        raise ObservedError("people hold this interview; messages are not answers")
 
     turn = await agent.take_turn(session_id, text)
     response = {

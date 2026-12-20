@@ -443,8 +443,12 @@ pub fn spawn_worker(state: AppState, interval_seconds: u64) {
 }
 
 async fn dispatch(state: &AppState, schedule: &Schedule) -> Result<(), String> {
-    let Some(twilio) = &state.twilio else {
-        return Err("Twilio adapter is not configured".to_string());
+    // Each action needs only its own provider.
+    let twilio = || {
+        state
+            .twilio
+            .as_ref()
+            .ok_or_else(|| "Twilio adapter is not configured".to_string())
     };
     match schedule.action {
         ScheduleAction::TwilioCall => {
@@ -453,13 +457,13 @@ async fn dispatch(state: &AppState, schedule: &Schedule) -> Result<(), String> {
                 .get("to")
                 .and_then(Value::as_str)
                 .unwrap_or(&schedule.external_id);
-            twilio.create_call(to, &schedule.external_id).await?;
+            twilio()?.create_call(to, &schedule.external_id).await?;
         }
         ScheduleAction::TwilioMessage => {
             let request: crate::twilio::TwilioMessageRequest =
                 serde_json::from_value(schedule.payload.clone())
                     .map_err(|error| format!("invalid twilio_message payload: {error}"))?;
-            twilio.send_message(&request).await?;
+            twilio()?.send_message(&request).await?;
         }
         ScheduleAction::CalendarEvent => {
             let calendar = state
@@ -483,7 +487,7 @@ async fn dispatch(state: &AppState, schedule: &Schedule) -> Result<(), String> {
                 .get("body")
                 .and_then(Value::as_str)
                 .ok_or_else(|| "WhatsApp schedule requires payload.body".to_string())?;
-            twilio.send_whatsapp(to, body).await?;
+            twilio()?.send_whatsapp(to, body).await?;
         }
     }
     Ok(())
@@ -523,6 +527,63 @@ mod tests {
             payload: json!({"body": "hello"}),
             idempotency_key: key.map(str::to_string),
         }
+    }
+
+    fn state(calendar: Option<crate::calendar::CalendarClient>) -> AppState {
+        use std::sync::Arc;
+        use voice_runtime::{MockSpeechEngine, SpeechEngine};
+        let engine: Arc<dyn SpeechEngine> = Arc::new(MockSpeechEngine::default());
+        AppState {
+            ai: crate::ai_client::AiClient::new("http://127.0.0.1:9"),
+            api_key: None,
+            session_config: crate::session::SessionConfig::default(),
+            studio: Arc::new(voice_runtime::SpeechStudio::new(
+                engine.clone(),
+                voice_runtime::StudioConfig::default(),
+            )),
+            engines: Arc::new(voice_runtime::EngineCatalog::new("mock").register(engine)),
+            managed_call: None,
+            calls: None,
+            twilio: None,
+            scheduler: None,
+            calendar: calendar.map(Arc::new),
+            audit: None,
+            teams: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn calendar_events_do_not_need_twilio() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let provider = Router::new().route(
+            "/calendar/v3/calendars/primary/events",
+            post(|| async { Json(json!({"id": "event-1"})) }),
+        );
+        tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+        let calendar = crate::calendar::CalendarClient::google_for_test(&base_url);
+
+        let store = store();
+        let mut request = request(None);
+        request.action = ScheduleAction::CalendarEvent;
+        request.payload = json!({
+            "provider": "google", "subject": "Interview",
+            "start": "2027-01-12T10:00:00Z", "end": "2027-01-12T11:00:00Z",
+        });
+        let event = store.insert(&request).unwrap();
+
+        assert_eq!(dispatch(&state(Some(calendar)), &event).await, Ok(()));
+        assert!(dispatch(&state(None), &event)
+            .await
+            .unwrap_err()
+            .contains("calendar"));
+    }
+
+    #[tokio::test]
+    async fn twilio_actions_still_fail_without_twilio() {
+        let schedule = store().insert(&request(None)).unwrap();
+        let error = dispatch(&state(None), &schedule).await.unwrap_err();
+        assert_eq!(error, "Twilio adapter is not configured");
     }
 
     #[test]

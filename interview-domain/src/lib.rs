@@ -11,6 +11,8 @@ use thiserror::Error;
 use uuid::Uuid;
 
 pub mod call;
+pub mod media;
+pub mod meeting;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

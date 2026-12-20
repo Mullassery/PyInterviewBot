@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["gateway", "voice-runtime", "interview-domain"]
+members = ["gateway", "voice-runtime", "interview-domain", "teams-adapter"]
 
 [workspace.package]
 version = "0.1.0"
