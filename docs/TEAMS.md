@@ -197,11 +197,12 @@ cargo test -p teams-adapter
 ```
 
 ```bash
-cargo build -p gateway && python3 scripts/teams_simulation.py
+cargo build -p gateway && ai-service/.venv/bin/python scripts/teams_simulation.py
 ```
 
 The second command runs the real gateway and ai-service with simulated
-Microsoft endpoints, from scheduling to deletion.
+Microsoft endpoints, from scheduling to deletion. It needs the ai-service
+environment, created by `uv sync` in `ai-service/`.
 
 ## Known limits
 

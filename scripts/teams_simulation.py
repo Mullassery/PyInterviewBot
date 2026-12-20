@@ -5,7 +5,7 @@ Schedules a Teams interview, records consent, moves the meeting into the past
 through a Graph webhook, and checks that the transcript reaches the report.
 Nothing here talks to Microsoft. Build the gateway first:
 
-    cargo build -p gateway && python3 scripts/teams_simulation.py
+    cargo build -p gateway && ai-service/.venv/bin/python scripts/teams_simulation.py
 """
 
 from __future__ import annotations
