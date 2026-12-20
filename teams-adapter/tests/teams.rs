@@ -23,6 +23,7 @@ use interview_domain::meeting::{
 };
 use serde_json::{json, Value};
 use teams_adapter::bot::BotRejection;
+use teams_adapter::check::{self, Check, Outcome};
 use teams_adapter::config::TeamsConfig;
 use teams_adapter::host::{
     HostError, HostFuture, InterviewHost, Reply, SessionRequest, SessionStarted,
@@ -47,6 +48,8 @@ struct Microsoft {
     jwks: Value,
     base: String,
     attendance_start: Option<DateTime<Utc>>,
+    /// Replaces the plain test token.
+    token: Option<String>,
 }
 
 type Shared = Arc<Mutex<Microsoft>>;
@@ -74,7 +77,8 @@ async fn microsoft(
             .into_response();
     }
     if path.contains("/oauth2/v2.0/token") {
-        return Json(json!({"access_token": "graph-token", "expires_in": 3600})).into_response();
+        let token = ms.token.as_deref().unwrap_or("graph-token");
+        return Json(json!({"access_token": token, "expires_in": 3600})).into_response();
     }
     if path.contains("openid") {
         return Json(json!({"jwks_uri": format!("{}/keys", ms.base)})).into_response();
@@ -82,7 +86,8 @@ async fn microsoft(
     if path.ends_with("/keys") {
         return Json(ms.jwks.clone()).into_response();
     }
-    if headers.get("authorization").map(|v| v.as_bytes()) != Some(b"Bearer graph-token") {
+    let expected = format!("Bearer {}", ms.token.as_deref().unwrap_or("graph-token"));
+    if headers.get("authorization").map(|v| v.as_bytes()) != Some(expected.as_bytes()) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     if path.contains("/v3/conversations/") {
@@ -103,7 +108,13 @@ async fn microsoft(
         ms.event["isCancelled"] = json!(true);
         return StatusCode::ACCEPTED.into_response();
     }
+    if path.contains("/events?$top=1") {
+        return Json(json!({"value": []})).into_response();
+    }
     if path.contains("/events/") {
+        if method == Method::DELETE {
+            return StatusCode::NO_CONTENT.into_response();
+        }
         if method == Method::PATCH {
             ms.event["start"] = body["start"].clone();
             ms.event["end"] = body["end"].clone();
@@ -264,6 +275,7 @@ impl InterviewHost for Host {
 }
 
 struct World {
+    config: TeamsConfig,
     ms: Shared,
     host: Arc<Host>,
     service: TeamsService,
@@ -308,9 +320,18 @@ impl World {
         .unwrap()
         .unwrap();
         let host = Arc::new(Host::default());
-        let service =
-            TeamsService::new(config, TeamsStore::in_memory().unwrap(), host.clone()).unwrap();
-        Self { ms, host, service }
+        let service = TeamsService::new(
+            config.clone(),
+            TeamsStore::in_memory().unwrap(),
+            host.clone(),
+        )
+        .unwrap();
+        Self {
+            config,
+            ms,
+            host,
+            service,
+        }
     }
 
     fn calls(&self, method: &str, part: &str) -> Vec<Value> {
@@ -348,7 +369,8 @@ impl World {
     }
 
     async fn drain(&self, now: DateTime<Utc>) {
-        while self.service.run_due(now, 20).await > 0 {}
+        // Jobs can queue more work for "now", which must not fall after `now`.
+        while self.service.run_due(now.max(Utc::now()), 20).await > 0 {}
     }
 }
 
@@ -816,4 +838,72 @@ async fn chat_interview_needs_code_and_consent_and_ignores_duplicates() {
     assert_eq!(say("7", "consent yes".into()).await, "First question?");
     say("8", "the end".into()).await;
     assert!(say("9", "more".into()).await.contains("closed"));
+}
+
+fn token_with(roles: &[&str]) -> Option<String> {
+    let claims = URL_SAFE_NO_PAD.encode(json!({"roles": roles}).to_string());
+    Some(format!("e30.{claims}.sig"))
+}
+
+async fn check(world: &World, options: check::Options) -> Vec<Check> {
+    let mut config = world.config.clone();
+    config.public_base_url = None;
+    check::run(&config, "b", &options, std::time::Duration::ZERO)
+        .await
+        .unwrap()
+}
+
+fn failures(checks: &[Check]) -> Vec<(&str, &str)> {
+    checks
+        .iter()
+        .filter_map(|check| match &check.outcome {
+            Outcome::Failed(why) => Some((check.name, why.as_str())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_connection_check_changes_nothing_unless_asked() {
+    let world = World::new().await;
+    world.ms.lock().unwrap().token = token_with(&["OnlineMeetings.Read.All"]);
+    let checks = check(&world, check::Options::default()).await;
+    let failed = failures(&checks);
+    assert_eq!(failed.len(), 1, "{checks:?}");
+    assert!(failed[0].1.contains("OnlineMeetingTranscript.Read.All"));
+    let calls = world.ms.lock().unwrap().calls.clone();
+    assert!(calls
+        .iter()
+        .all(|(method, path, _)| method == "GET" || path.contains("/token")));
+}
+
+#[tokio::test]
+async fn the_connection_check_removes_its_meeting_even_after_a_failure() {
+    let world = World::new().await;
+    {
+        let mut ms = world.ms.lock().unwrap();
+        ms.token = token_with(&[
+            "OnlineMeetings.Read.All",
+            "OnlineMeetingTranscript.Read.All",
+            "OnlineMeetingArtifact.Read.All",
+        ]);
+        ms.fail.push((
+            "onlineMeetings?$filter",
+            403,
+            json!({"error": {"message": "No application access policy found for this app"}}),
+        ));
+    }
+    let write = check::Options {
+        write: true,
+        invite: None,
+    };
+    let checks = check(&world, write.clone()).await;
+    let failed = failures(&checks);
+    assert_eq!(failed.len(), 1, "{checks:?}");
+    assert!(failed[0].1.contains("30 minutes"));
+    assert_eq!(world.calls("DELETE", "/events/event-1").len(), 1);
+
+    world.ms.lock().unwrap().event = Value::Null;
+    let checks = check(&world, write).await;
+    assert!(failures(&checks).is_empty(), "{checks:?}");
 }

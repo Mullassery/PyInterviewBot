@@ -17,6 +17,9 @@ pre-1.0 and does not yet follow Semantic Versioning strictly.
   parts and uncertain speakers. New routes `POST /channels/{channel}/transcripts`,
   `POST /channels/{channel}/transcripts/status` and
   `GET`/`PUT /sessions/{id}/speakers`.
+- Teams setup: `scripts/teams_setup.ps1` prepares a tenant (not yet run),
+  `scripts/teams_app_package.py` builds the bot's Teams app, and `teams-check`
+  tests a connection against the real tenant.
 - `MeetingMediaTransport`, a contract for live participation. No provider
   implements it; Teams is blocked on Microsoft's .NET media library.
 

@@ -24,6 +24,10 @@ production-ready until you have completed the
 "Simulated" means our tests play Microsoft's part, based on its documentation.
 They show that our side does what we intended, not that Microsoft agrees.
 
+On 2026-12-20 `teams-check` ran against Microsoft's public servers. The bot's
+signing keys load and work, and a sign-in with made-up credentials is refused and
+explained correctly. Nothing that needs a tenant has been tried.
+
 ## How it works
 
 ```
@@ -152,27 +156,74 @@ candidate: whoever sends it to the bot becomes the candidate's chat.
 Use a test tenant first (sandbox), then the real one. Record the date, tenant
 type and result of each step, and only then change the table at the top.
 
-**Set up**
+### 1. Prepare the tenant
 
-1. Register an app and grant these *application* permissions with admin consent:
-   `Calendars.ReadWrite`, `Mail.Send`, `OnlineMeetings.Read.All`,
-   `OnlineMeetingTranscript.Read.All`, `OnlineMeetingArtifact.Read.All`.
-2. Limit the mail and calendar permissions to the organizer's mailbox with
-   Exchange Online application access controls. Without this the app can use
-   every mailbox in the tenant.
-3. Let the app read the organizer's meetings. This can take 30 minutes to apply:
+You need a Microsoft 365 work or school tenant, an administrator, a mailbox with a
+Teams licence to own the interviews, and
+[PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell)
+with four Microsoft modules:
 
-   ```powershell
-   New-CsApplicationAccessPolicy -Identity PyInterviewBot -AppIds "<client_id>"
-   Grant-CsApplicationAccessPolicy -PolicyName PyInterviewBot -Identity "<organizer object ID>"
+```powershell
+Install-Module Microsoft.Graph.Applications, Microsoft.Graph.Users, ExchangeOnlineManagement, MicrosoftTeams -Scope CurrentUser
+```
+
+The administrator runs each step as its own command and signs in to Microsoft in
+the browser. Each step says what it will change and waits for `yes`.
+
+```bash
+pwsh scripts/teams_setup.ps1 -Step Entra -Organizer interviews@contoso.com
+```
+
+```bash
+pwsh scripts/teams_setup.ps1 -Step Exchange
+```
+
+```bash
+pwsh scripts/teams_setup.ps1 -Step Teams
+```
+
+| Step | Result |
+|---|---|
+| Entra | An app with `OnlineMeetings.Read.All`, `OnlineMeetingTranscript.Read.All` and `OnlineMeetingArtifact.Read.All`, and a secret |
+| Exchange | Calendar and mail access to the organizer's mailbox only. Do not also grant `Calendars.ReadWrite` or `Mail.Send` in Entra: that opens every mailbox |
+| Teams | Access to the organizer's meetings |
+
+This writes `teams.json` and `teams.env`, which git ignores. `teams.env` holds
+secrets. Set its `…_AI_KEY` to an ai-service key. The script follows Microsoft's
+documentation but **has not been run yet**.
+
+### 2. Check the connection
+
+```bash
+set -a; source teams.env; set +a; cargo run -p teams-adapter --bin teams-check -- main
+```
+
+This changes nothing. To test with a real meeting, add `--write`: it books, moves
+and removes one meeting and emails the organizer. `--invite you@example.com` also
+sends that address an invitation and a cancellation. Each failure comes with its
+likely cause. New permissions can take up to 2 hours to work.
+
+### 3. Add the chat bot (optional)
+
+1. Create an Azure Bot as *single tenant* with the existing app ID from
+   `teams.json`. Set its endpoint to
+   `https://<public host>/channels/teams/bot/<connection id>` and add the Microsoft
+   Teams channel.
+2. Add `"bot": {"app_id": "<app ID>", "app_secret_env": "<same name as client_secret_env>"}`
+   to `teams.json`.
+3. Build the app package and upload it in Teams under **Apps > Manage your apps**:
+
+   ```bash
+   python3 scripts/teams_app_package.py --app-id <app ID> --developer "Contoso" --website https://contoso.com --privacy https://contoso.com/privacy --terms https://contoso.com/terms
    ```
-4. For chat, create a single-tenant Azure Bot with the endpoint
-   `https://<public host>/channels/teams/bot/<connection id>`, add the Teams
-   channel, and install the bot for the candidate.
-5. Configure the connection and start both services. `health` should show the
-   `events` and `transcripts` subscriptions as active.
 
-**Check**
+Only people in a tenant that has the app can message the bot. Outside candidates
+still get calendar invitations and email.
+
+### 4. Validate the features
+
+Start both services with the same settings. With `TEAMS_PUBLIC_BASE_URL` set,
+`health` should show the `events` and `transcripts` subscriptions as active.
 
 | # | Do this | Expect |
 |---|---|---|

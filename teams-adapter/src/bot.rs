@@ -67,6 +67,18 @@ fn plain_text(text: &str) -> String {
     out.trim().to_string()
 }
 
+/// A signing key, if it may sign for the Teams channel.
+fn teams_key(document: &Value, kid: &str) -> Option<DecodingKey> {
+    let endorsed = document["keys"].as_array()?.iter().any(|key| {
+        key["kid"] == kid
+            && key["endorsements"]
+                .as_array()
+                .is_some_and(|list| list.iter().any(|item| item == CHANNEL_ID))
+    });
+    let set: JwkSet = serde_json::from_value(document.clone()).ok()?;
+    DecodingKey::from_jwk(set.find(kid).filter(|_| endorsed)?).ok()
+}
+
 impl BotClient {
     pub fn new(
         http: reqwest::Client,
@@ -103,17 +115,27 @@ impl BotClient {
             .await
     }
 
+    /// Gets a bot token, to prove that the app ID and secret work.
+    pub async fn sign_in(&self) -> Result<(), GraphError> {
+        self.tokens.token().await.map(drop)
+    }
+
+    /// Microsoft's current keys that can sign Teams messages and that we can use.
+    pub async fn usable_keys(&self) -> Result<usize, GraphError> {
+        let document = self
+            .load_keys()
+            .await
+            .map_err(|_| GraphError::Transient("bot signing keys".into()))?;
+        Ok(document["keys"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|key| teams_key(&document, key["kid"].as_str()?))
+            .count())
+    }
+
     async fn key(&self, kid: &str) -> Result<DecodingKey, BotRejection> {
-        let find = |document: &Value| {
-            let endorsed = document["keys"].as_array()?.iter().any(|key| {
-                key["kid"] == kid
-                    && key["endorsements"]
-                        .as_array()
-                        .is_some_and(|list| list.iter().any(|item| item == CHANNEL_ID))
-            });
-            let set: JwkSet = serde_json::from_value(document.clone()).ok()?;
-            DecodingKey::from_jwk(set.find(kid).filter(|_| endorsed)?).ok()
-        };
+        let find = |document: &Value| teams_key(document, kid);
         let mut keys = self.keys.lock().await;
         if let Some(current) = keys.as_ref() {
             if current.fetched.elapsed() < KEY_LIFETIME {

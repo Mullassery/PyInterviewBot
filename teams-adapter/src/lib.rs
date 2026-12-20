@@ -6,6 +6,7 @@
 
 pub mod attribution;
 pub mod bot;
+pub mod check;
 pub mod config;
 pub mod graph;
 pub mod host;

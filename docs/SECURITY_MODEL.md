@@ -89,8 +89,9 @@ artifact identity and promotion controls are detailed in
 
 ## Open risks
 
-- **Teams application permissions are tenant-wide** until an administrator limits
-  them to the organizer's mailbox ([`TEAMS.md`](TEAMS.md#live-validation)).
+- **Calendar and mail permissions granted in Entra are tenant-wide.** The setup
+  script grants them in Exchange for the organizer's mailbox only
+  ([`TEAMS.md`](TEAMS.md#1-prepare-the-tenant)); an extra Entra grant undoes that.
 - **Consent given through the API is the caller's statement**; only `consent yes`
   in the bot chat comes from the candidate's account.
 - **Teams data at rest is not encrypted** by this project, like its other SQLite

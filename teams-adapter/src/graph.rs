@@ -6,6 +6,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::{DateTime, SecondsFormat, Utc};
 use reqwest::{header, Method, StatusCode};
 use serde_json::{json, Value};
@@ -119,7 +120,11 @@ impl TokenSource {
         let body: Value = response.json().await.unwrap_or(Value::Null);
         if !status.is_success() {
             let code = body["error"].as_str().unwrap_or("unknown_error");
-            return Err(GraphError::Auth(code.to_string()));
+            // The AADSTS number says what is wrong; the description can hold names.
+            return Err(GraphError::Auth(match body["error_codes"][0].as_u64() {
+                Some(number) => format!("{code}, AADSTS{number}"),
+                None => code.to_string(),
+            }));
         }
         let token: Arc<str> = body["access_token"]
             .as_str()
@@ -409,6 +414,36 @@ impl GraphClient {
         let url = self.user_url("/events");
         let body = event_body(event);
         parse_event(&self.json(Method::POST, &url, Some(&body), true).await?)
+    }
+
+    /// Application permissions in the current token.
+    pub async fn granted_roles(&self) -> Result<Vec<String>, GraphError> {
+        let token = self.tokens.token().await?;
+        let claims: Value = token
+            .split('.')
+            .nth(1)
+            .and_then(|part| URL_SAFE_NO_PAD.decode(part).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .ok_or(GraphError::Protocol("unreadable token"))?;
+        Ok(claims["roles"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|role| role.as_str().map(str::to_string))
+            .collect())
+    }
+
+    pub async fn read_calendar(&self) -> Result<(), GraphError> {
+        let url = self.user_url("/events?$top=1&$select=id");
+        self.json(Method::GET, &url, None, true).await.map(drop)
+    }
+
+    /// Removes an event without a message. The service itself cancels instead.
+    pub async fn delete_event(&self, event_id: &str) -> Result<(), GraphError> {
+        let url = self.event_url(event_id);
+        self.send(Method::DELETE, &url, None, "application/json", true)
+            .await
+            .map(drop)
     }
 
     fn event_url(&self, event_id: &str) -> String {

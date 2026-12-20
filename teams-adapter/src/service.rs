@@ -199,56 +199,63 @@ pub(crate) fn meeting_lane(id: &str) -> String {
     format!("meeting:{id}")
 }
 
+pub(crate) fn build_links(
+    config: &TeamsConfig,
+) -> std::result::Result<HashMap<String, Link>, String> {
+    // No redirects: a redirect could carry a token to another host.
+    let http = reqwest::Client::builder()
+        .timeout(StdDuration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|error| error.to_string())?;
+    let endpoints = &config.endpoints;
+    Ok(config
+        .connections
+        .iter()
+        .cloned()
+        .map(|connection| {
+            let tokens = TokenSource::new(
+                http.clone(),
+                &endpoints.login,
+                &connection.tenant_id,
+                &connection.client_id,
+                connection.client_secret.clone(),
+                GRAPH_SCOPE,
+            );
+            let graph = GraphClient::new(
+                http.clone(),
+                &endpoints.graph,
+                tokens,
+                &connection.organizer_user_id,
+            );
+            let bot = connection.bot.clone().map(|bot| {
+                let tokens = TokenSource::new(
+                    http.clone(),
+                    &endpoints.login,
+                    &connection.tenant_id,
+                    &bot.app_id,
+                    bot.app_secret.clone(),
+                    BOT_SCOPE,
+                );
+                BotClient::new(http.clone(), bot, tokens, &endpoints.bot_openid)
+            });
+            let link = Link {
+                config: connection,
+                graph,
+                bot,
+            };
+            (link.config.id.clone(), link)
+        })
+        .collect())
+}
+
 impl TeamsService {
     pub fn new(
         config: TeamsConfig,
         store: TeamsStore,
         host: Arc<dyn InterviewHost>,
     ) -> std::result::Result<Self, String> {
-        // No redirects: a redirect could carry a token to another host.
-        let http = reqwest::Client::builder()
-            .timeout(StdDuration::from_secs(30))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|error| error.to_string())?;
-        let endpoints = &config.endpoints;
-        let links = config
-            .connections
-            .into_iter()
-            .map(|connection| {
-                let tokens = TokenSource::new(
-                    http.clone(),
-                    &endpoints.login,
-                    &connection.tenant_id,
-                    &connection.client_id,
-                    connection.client_secret.clone(),
-                    GRAPH_SCOPE,
-                );
-                let graph = GraphClient::new(
-                    http.clone(),
-                    &endpoints.graph,
-                    tokens,
-                    &connection.organizer_user_id,
-                );
-                let bot = connection.bot.clone().map(|bot| {
-                    let tokens = TokenSource::new(
-                        http.clone(),
-                        &endpoints.login,
-                        &connection.tenant_id,
-                        &bot.app_id,
-                        bot.app_secret.clone(),
-                        BOT_SCOPE,
-                    );
-                    BotClient::new(http.clone(), bot, tokens, &endpoints.bot_openid)
-                });
-                let link = Link {
-                    config: connection,
-                    graph,
-                    bot,
-                };
-                (link.config.id.clone(), link)
-            })
-            .collect();
+        let links = build_links(&config)?;
         Ok(Self {
             store,
             host,
