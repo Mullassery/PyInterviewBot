@@ -110,9 +110,9 @@ the reason.
   interviewer.
 - `docs/CAPABILITY_MATRIX.md` and `docs/CALL_STATE.md` claimed Teams "meeting
   join: yes". The code says no, and the code is right.
-- `scheduler::dispatch` rejects every action, calendar events included, unless
-  Twilio is configured. This is an existing bug that the Teams work does not touch;
-  Teams reminders use the adapter's own queue.
+- `scheduler::dispatch` rejected every action, calendar events included, unless
+  Twilio was configured. Fixed separately after the Teams work; Teams reminders use
+  the adapter's own queue.
 - The gateway holds one ai-service key per process, so one process served one
   tenant. Teams connections each carry their own key.
 

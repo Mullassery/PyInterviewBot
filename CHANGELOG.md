@@ -23,6 +23,7 @@ pre-1.0 and does not yet follow Semantic Versioning strictly.
 ### Fixed
 
 - Deleting a session that has interview metadata no longer fails.
+- Scheduled calendar events no longer fail when Twilio is not configured.
 - The capability tables no longer claim that Teams can join meetings.
 
 ### Security
