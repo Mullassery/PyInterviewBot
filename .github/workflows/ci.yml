@@ -87,6 +87,11 @@ jobs:
   security:
     name: dependency audits
     runs-on: ubuntu-latest
+    # rustsec/audit-check publishes its findings as a check run. Without
+    # `checks: write` it fails on pushes to main, even for a warning.
+    permissions:
+      contents: read
+      checks: write
     steps:
       - uses: actions/checkout@v4
 
