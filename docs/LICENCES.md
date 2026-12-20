@@ -44,6 +44,10 @@ Snapshot date: 2026-10-25. Not legal advice. Verify before distribution.
 The voice runtime is implemented natively in Rust in this repository. It does
 not vendor or embed third-party speech-studio application source.
 
+The Teams adapter adapts three small functions from Rusty Teams (MIT). Keep
+[`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) in every distribution of the
+gateway. It adds one direct dependency, `jsonwebtoken` (MIT).
+
 ## Obligations to check before release
 
 1. Piper/voice redistribution terms.

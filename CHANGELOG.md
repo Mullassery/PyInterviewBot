@@ -6,6 +6,25 @@ pre-1.0 and does not yet follow Semantic Versioning strictly.
 
 ## [Unreleased]
 
+### Added (Microsoft Teams, simulated tests only)
+
+- `teams-adapter`: schedule, move and cancel Teams interviews, remind and message
+  candidates, hold text interviews in a bot chat, and read transcripts and
+  attendance after a meeting. Not validated against a real tenant; see
+  `docs/TEAMS.md`.
+- Observed interviews: ai-service grades the transcript of a meeting that people
+  held. Citations give the meeting time of each quote, and reports flag missing
+  parts and uncertain speakers. New routes `POST /channels/{channel}/transcripts`,
+  `POST /channels/{channel}/transcripts/status` and
+  `GET`/`PUT /sessions/{id}/speakers`.
+- `MeetingMediaTransport`, a contract for live participation. No provider
+  implements it; Teams is blocked on Microsoft's .NET media library.
+
+### Fixed
+
+- Deleting a session that has interview metadata no longer fails.
+- The capability tables no longer claim that Teams can join meetings.
+
 ### Security
 
 - Updated `quinn-proto`, `quinn-udp`, `serde_json` and `url` to releases that fix

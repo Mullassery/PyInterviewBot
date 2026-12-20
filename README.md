@@ -89,9 +89,9 @@ This platform:                Listen → Understand → Probe → Verify → Ass
 | WhatsApp text interviews | **Implemented, not live-verified** |
 | WhatsApp voice-note interviews | **Implemented, not live-verified** |
 | WhatsApp live voice calls | **Blocked / unverified** |
-| Microsoft Teams scheduling | **Partial — Outlook/Graph event + Teams join URL; not live-verified** |
-| Microsoft Teams transcript evaluation | **Not implemented** |
-| Teams autonomous live participation | **Blocked / unverified** |
+| Microsoft Teams scheduling, reminders and bot chat | **Implemented, simulated tests only; not live-verified** |
+| Microsoft Teams transcript evaluation | **Implemented, simulated tests only; not live-verified** |
+| Teams autonomous live participation | **Blocked — see [`docs/RUSTY_TEAMS_AUDIT.md`](docs/RUSTY_TEAMS_AUDIT.md)** |
 
 Provider adapters require approved accounts, tenant permissions, public HTTPS
 webhooks, and live validation. See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the
@@ -131,8 +131,8 @@ multi-channel work. The local web voice path, deterministic mock path, native Ru
 runtime, recording controls, channel-neutral API, scheduler, reminders, Twilio
 voice/Media Streams, WhatsApp text/voice-note intake, and Google/Outlook event
 creation are implemented and locally tested. Live Twilio/WhatsApp/Google/Microsoft
-validation remains pending, and Teams transcript/live-bot integration is not
-implemented. Enterprise IAM/RBAC (per-tenant OIDC, SAML 2.0, SCIM 2.0,
+validation remains pending. The [Teams adapter](docs/TEAMS.md) is tested against
+simulated Microsoft endpoints only, and cannot join meetings. Enterprise IAM/RBAC (per-tenant OIDC, SAML 2.0, SCIM 2.0,
 group-to-role mapping, and an admin console) is designed but not implemented;
 see the
 [tenant IAM/RBAC design](docs/superpowers/specs/2026-10-28-tenant-iam-rbac-design.md).
@@ -496,6 +496,14 @@ events use `POST /schedules` with `"action":"calendar_event"` and a payload
 matching the event request. Live Google/Microsoft validation requires OAuth
 client configuration and tenant consent; no live calendar API call has been run.
 
+## Microsoft Teams
+
+The Teams adapter schedules interviews with a calendar invitation, reminds
+candidates, holds text interviews in a bot chat, and grades the transcript of a
+meeting that people held, with quotes linked to meeting times. Transcripts need
+recorded consent. Setup, API, limits and the live validation steps are in
+[`docs/TEAMS.md`](docs/TEAMS.md).
+
 ## Scheduled outbound actions
 
 A durable SQLite-backed scheduler sends WhatsApp messages or starts Twilio calls
@@ -574,8 +582,8 @@ curl -X POST http://127.0.0.1:8000/channels/twilio_voice/messages \
 Supported channel identifiers: `web`, `twilio_voice`, `whatsapp_text`,
 `whatsapp_voice_note`, `teams`. The shared domain and durable mapping are
 implemented. Twilio voice/Media Streams and WhatsApp text/voice-note adapters are
-implemented but not live-verified; Teams event/join-URL creation is partial, and
-Teams transcript/live participation remains pending. See
+implemented but not live-verified, and so is the Teams adapter; live Teams
+participation is blocked. See [`docs/TEAMS.md`](docs/TEAMS.md) and
 [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Templates, reports, and human review
@@ -740,7 +748,8 @@ docs/
   for real models.
 - Live Twilio voice/Media Streams, WhatsApp, Google Calendar, and Microsoft Graph
   verification with approved accounts and public HTTPS/WSS endpoints.
-- Teams transcript evaluation and autonomous live Teams participation.
+- Teams validation in a sandbox and a live tenant; autonomous live Teams
+  participation.
 - Live managed-call provider verification (workflow is contract-tested only).
 
 **Rejected / deferred:**

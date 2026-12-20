@@ -67,7 +67,37 @@ artifact identity and promotion controls are detailed in
 | Production binding drift | Binding fingerprint is persisted; rollback rejects a target made under a different binding or when binding config is unavailable |
 | Failed secret handling | Artifacts and deployment records store no provider credentials; only provider names and a binding fingerprint |
 
+### Microsoft Teams
+
+- Each connection has its own Microsoft app, gateway key and ai-service key. The
+  bearer key selects the connection, Teams routes have no open mode, and another
+  connection's IDs return 404.
+- Tokens come from client credentials and stay in memory. No browser or user
+  session token is used. Secrets have a redacted `Debug` and cannot be serialized.
+- Tokens go only to the configured Graph host; redirects are off and paging links
+  to other hosts are refused. Endpoints must use `https`, except on loopback.
+- Graph notifications need a known subscription, its random `clientState`
+  (compared in constant time) and the right tenant. They trigger a fetch and are
+  never used as data.
+- Bot requests need a valid signature from Microsoft's keys, with the issuer,
+  audience, expiry, channel endorsement, `serviceUrl` and tenant checked.
+- Duplicate deliveries run once. Message text is removed from the queue after use,
+  except in dead letters, where it stays until a retry succeeds or `TEAMS_RETENTION_DAYS` passes.
+- Transcripts need recorded consent. Withdrawal purges them and their grades.
+- The audit log records scheduling, consent, delivery, deletion and dead letters,
+  without message or transcript text.
+
 ## Open risks
+
+- **Teams application permissions are tenant-wide** until an administrator limits
+  them to the organizer's mailbox ([`TEAMS.md`](TEAMS.md#live-validation)).
+- **Consent given through the API is the caller's statement**; only `consent yes`
+  in the bot chat comes from the candidate's account.
+- **Teams data at rest is not encrypted** by this project, like its other SQLite
+  files. Deleting an interview does not remove a dead-lettered bot message, so set
+  `TEAMS_RETENTION_DAYS`.
+- **A Teams display name is self-chosen.** Name-only matches are flagged, not
+  blocked.
 
 - No TLS/WSS termination in this repo. Run behind a trusted reverse proxy.
 - Tenant identities are bearer keys in a process-wide JSON map. There is no

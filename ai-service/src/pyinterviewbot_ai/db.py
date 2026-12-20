@@ -456,6 +456,51 @@ CREATE TABLE IF NOT EXISTS ats_sync_jobs (
 CREATE INDEX IF NOT EXISTS idx_ats_sync_jobs_due
     ON ats_sync_jobs(status, next_attempt_at);
 
+CREATE TABLE IF NOT EXISTS observed_interviews (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id),
+    status TEXT NOT NULL,
+    reason TEXT,
+    revision INTEGER NOT NULL DEFAULT 0,
+    lease_until TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS meeting_transcripts (
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    transcript_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    started_at_ms INTEGER,
+    issues_json TEXT NOT NULL,
+    received_at TEXT NOT NULL,
+    PRIMARY KEY (session_id, transcript_id)
+);
+
+CREATE TABLE IF NOT EXISTS meeting_segments (
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    transcript_id TEXT NOT NULL,
+    idx INTEGER NOT NULL,
+    start_ms INTEGER NOT NULL,
+    end_ms INTEGER NOT NULL,
+    speaker_label TEXT,
+    label_key TEXT,
+    role TEXT NOT NULL,
+    basis TEXT NOT NULL,
+    confidence TEXT NOT NULL,
+    text TEXT NOT NULL,
+    turn_number INTEGER,
+    PRIMARY KEY (session_id, transcript_id, idx)
+);
+
+CREATE TABLE IF NOT EXISTS speaker_mappings (
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    label_key TEXT NOT NULL,
+    role TEXT NOT NULL,
+    mapped_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (session_id, label_key)
+);
+
 CREATE TABLE IF NOT EXISTS schema_migrations (
     name TEXT PRIMARY KEY,
     applied_at TEXT NOT NULL
@@ -951,6 +996,11 @@ async def delete_session(
             "device_signals",
             "identity_requests",
             "ats_sync_jobs",
+            "interview_metadata",
+            "meeting_segments",
+            "meeting_transcripts",
+            "speaker_mappings",
+            "observed_interviews",
         ):
             await db.execute(
                 f"DELETE FROM {table} WHERE session_id = ?",

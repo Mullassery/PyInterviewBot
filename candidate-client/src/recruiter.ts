@@ -75,9 +75,16 @@ interface SessionListItem {
 
 interface TranscriptSegment {
   turn_number: number;
-  speaker: "ai" | "candidate";
+  speaker: "ai" | "candidate" | "interviewer" | "unknown";
   text: string;
 }
+
+const SPEAKER_LABELS: Record<TranscriptSegment["speaker"], string> = {
+  ai: "Interviewer",
+  interviewer: "Interviewer",
+  candidate: "Candidate",
+  unknown: "Unidentified speaker",
+};
 
 interface EvidenceRecord {
   competency: string;
@@ -166,7 +173,7 @@ async function loadSummary(sessionId: string): Promise<void> {
   const transcriptRows = summary.transcript
     .map(
       (t) =>
-        `<p><strong>${t.speaker === "ai" ? "Interviewer" : "Candidate"}:</strong> ${escapeHtml(t.text)}</p>`,
+        `<p><strong>${SPEAKER_LABELS[t.speaker] ?? "Unidentified speaker"}:</strong> ${escapeHtml(t.text)}</p>`,
     )
     .join("");
 

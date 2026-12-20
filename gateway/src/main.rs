@@ -7,6 +7,7 @@ mod reminders;
 mod scheduler;
 mod session;
 mod state_machine;
+mod teams;
 mod twilio;
 mod vad;
 mod ws_handler;
@@ -101,6 +102,7 @@ async fn main() {
     let scheduler = scheduler::init_from_env();
     let calendar = calendar::CalendarClient::from_env().map(Arc::new);
     let audit = audit::from_env();
+    let teams = teams::from_env(&ai_service_url, audit.clone());
     let managed_config = ManagedCallConfig::from_env();
     let managed_call = ManagedCallClient::new(managed_config.clone())
         .ok()
@@ -170,6 +172,7 @@ async fn main() {
         scheduler,
         calendar,
         audit,
+        teams: teams.clone(),
     };
     scheduler::spawn_worker(
         state.clone(),
@@ -178,6 +181,10 @@ async fn main() {
             .and_then(|value| value.parse().ok())
             .unwrap_or(5),
     );
+
+    if let Some(teams) = &teams {
+        teams.spawn();
+    }
 
     let app = ws_handler::router(state).route("/health", axum::routing::get(|| async { "ok" }));
 

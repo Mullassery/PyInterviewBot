@@ -209,6 +209,33 @@ async def _load_graph(session_id: UUID, template: InterviewTemplate) -> Evidence
     return graph
 
 
+async def _open_interview(
+    session_id: UUID, template: InterviewTemplate, claim_text: str, owner_subject: str
+) -> str:
+    """Ask the first question."""
+    graph = EvidenceGraphState(node_specs=_node_specs(template))
+    planner = get_language_model()
+    decision = await planner.decide(
+        template.system_prompt,
+        _opening_prompt(claim_text, template),
+        _context(template, graph, [], "", 0, False),
+    )
+
+    opening = _safe_question(
+        decision.question_text,
+        template,
+        [],
+        False,
+        await load_policy(owner_subject),
+    )
+    await db.append_transcript(session_id, 0, "ai", opening)
+    await db.record_turn_action(
+        session_id, TurnAction(turn_number=0, requested_action="open", applied_action="open")
+    )
+    await db.set_turn_count(session_id, 0)
+    return opening
+
+
 async def start_session(
     template_id: str | None = None,
     workflow_id: UUID | None = None,
@@ -219,6 +246,8 @@ async def start_session(
     resume_text: str | None = None,
     resume_claim: str | None = None,
     allow_demo_seed: bool = True,
+    observed: bool = False,
+    candidate_name: str | None = None,
 ) -> SessionStartResult:
     route = None
     if workflow_id is not None:
@@ -249,7 +278,7 @@ async def start_session(
         template.competency,
         resume_claim=resume_claim,
         resume_text=resume_text,
-        allow_demo_seed=allow_demo_seed,
+        allow_demo_seed=allow_demo_seed and not observed,
     )
     session_token = secrets.token_urlsafe(32)
     candidate_token = secrets.token_urlsafe(32)
@@ -280,26 +309,13 @@ async def start_session(
             route.deployment_id,
         )
 
-    graph = EvidenceGraphState(node_specs=_node_specs(template))
-    planner = get_language_model()
-    decision = await planner.decide(
-        template.system_prompt,
-        _opening_prompt(claim.text, template),
-        _context(template, graph, [], "", 0, False),
-    )
+    if observed:
+        from . import observed as observed_interviews
 
-    opening = _safe_question(
-        decision.question_text,
-        template,
-        [],
-        False,
-        await load_policy(owner_subject),
-    )
-    await db.append_transcript(session_id, 0, "ai", opening)
-    await db.record_turn_action(
-        session_id, TurnAction(turn_number=0, requested_action="open", applied_action="open")
-    )
-    await db.set_turn_count(session_id, 0)
+        opening = ""
+        await observed_interviews.create(session_id, candidate_name)
+    else:
+        opening = await _open_interview(session_id, template, claim.text, owner_subject)
     row = await db.get_session_row(session_id)
     if row is not None:
         await webhooks.emit_safely(
@@ -318,7 +334,7 @@ async def start_session(
     )
 
 
-async def _on_complete(session_id: UUID) -> None:
+async def on_complete(session_id: UUID) -> None:
     row = await db.get_session_row(session_id)
     if row is None:
         return
@@ -460,6 +476,6 @@ async def take_turn(session_id: UUID, transcript: str) -> TurnResponse:
 
     if is_complete:
         await db.mark_complete(session_id)
-        await _on_complete(session_id)
+        await on_complete(session_id)
 
     return TurnResponse(ai_text=ai_text, is_complete=is_complete)

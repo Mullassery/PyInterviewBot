@@ -47,8 +47,25 @@ no silent downgrade.
 | Twilio | yes | yes | yes | yes | yes | no | yes | no | no | no | no | no |
 | Vapi | yes | yes | yes | no | no | yes | yes | no | no | no | no | yes |
 | WhatsApp | no | no | no | yes | yes | no | yes | no | no | no | no | no |
-| Teams | no | no | no | no | no | no | no | no | no | yes | no | no |
+| Teams | no | no | no | no | no | no | yes | no | no | no | yes | no |
 
-Teams remains scheduling-only via Graph `teamsForBusiness`; no autonomous join
-or transcript ingestion. WhatsApp live calling remains blocked/unverified.
+Teams delivers transcripts after the meeting; an earlier version of this table
+wrongly listed meeting join. Teams chat runs through the Teams adapter, not
+through this call registry, so Messaging stays "no" here. WhatsApp live calling remains blocked/unverified.
 Twilio/Vapi/WhatsApp/Recording rows are contract-tested, not live-verified.
+
+## Teams adapter (2026-12-19)
+
+Simulated tests only; no sandbox or live tenant has been used. Details and the
+validation steps are in [`TEAMS.md`](TEAMS.md).
+
+| Capability | Status |
+|---|---|
+| Schedule, move, cancel, invite, remind | Simulated |
+| Calendar changes from Outlook | Simulated |
+| Bot chat interview, with link code and consent | Simulated |
+| Transcript, speaker matching, evidence, report | Simulated |
+| Participants, from attendance reports after the meeting | Simulated |
+| Call start and end events | Code only; payload unverified |
+| Live roster | Not implemented |
+| Join, lobby, live audio, playback | Blocked by Microsoft's .NET media library |

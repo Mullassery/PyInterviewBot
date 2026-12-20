@@ -32,6 +32,11 @@ simplifies the full product spec (and why).
 > preserves the legacy `template_id` path. See
 > [`docs/WORKFLOWS.md`](WORKFLOWS.md).
 
+> **2026-12-19 update:** `teams-adapter` connects Microsoft Teams through Graph and
+> Bot Framework. ai-service gained an *observed* mode, where people hold the
+> interview and a meeting transcript is graded afterwards. See
+> [Microsoft Teams and observed interviews](#microsoft-teams-and-observed-interviews-2026-12-19).
+
 ## Layers
 
 ```
@@ -447,3 +452,30 @@ verification, bounded/idempotent event ingestion, and normalized provider
 events. Private credentials never enter browser/mobile code. The
 upstream managed platform is proprietary and not self-hosted; the local path is
 independent of it.
+
+## Microsoft Teams and observed interviews (2026-12-19)
+
+| Part | Owns |
+|---|---|
+| `teams-adapter` (Rust) | Graph and bot access, webhook checks, meeting ↔ interview mapping, job queue, subscriptions (`data/teams.db`) |
+| `gateway/src/teams.rs` | HTTP routes; `InterviewHost` on top of ai-service |
+| `interview-domain` | `MeetingTranscript` and the unimplemented `MeetingMediaTransport` |
+| `ai-service/…/observed.py` | Segments, turns, speaker mapping, grading, purge |
+
+1. Scheduling starts a channel session with `mode: "observed"`, then creates the
+   calendar event. The interview ID is Graph's `transactionId`, so a retry does not
+   book twice.
+2. After the meeting, a job reads the transcript and attendance report, labels
+   each utterance with a role and the basis for it, and posts them to ai-service.
+3. ai-service stores every segment and derives turns: answer *n* is turn *n* and the
+   question before it is turn *n − 1*, as in conducted interviews. Reports and
+   reviews therefore work unchanged.
+4. The existing independent scorer grades the candidate's turns in the background.
+   A lease and a revision number let it resume after a restart and discard work
+   based on an older transcript.
+5. A changed transcript or speaker mapping rebuilds all turns and grades again.
+
+Microsoft credentials stay in the gateway process and are never stored or sent to
+ai-service. Consent is checked before the download and again before delivery, and
+ai-service refuses a delivery that does not state it. See
+[ADR-0006](adr/0006-teams-adapter-on-supported-apis.md) and [TEAMS.md](TEAMS.md).

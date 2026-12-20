@@ -144,7 +144,7 @@ impl AiClient {
     /// Split out from `new` so tests can use a short timeout instead of
     /// waiting out the real `AI_SERVICE_TIMEOUT` against a deliberately
     /// unresponsive server.
-    fn with_timeout(base_url: impl Into<String>, timeout: Duration) -> Self {
+    pub(crate) fn with_timeout(base_url: impl Into<String>, timeout: Duration) -> Self {
         Self {
             http: reqwest::Client::builder()
                 .timeout(timeout)
@@ -157,7 +157,7 @@ impl AiClient {
         }
     }
 
-    fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+    pub(crate) fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
         let builder = self
             .http
             .request(method, format!("{}{}", self.base_url, path));
@@ -299,7 +299,9 @@ impl AiClient {
         Ok(Self::check_status(resp).await?.bytes_stream())
     }
 
-    async fn check_status(resp: reqwest::Response) -> Result<reqwest::Response, AiClientError> {
+    pub(crate) async fn check_status(
+        resp: reqwest::Response,
+    ) -> Result<reqwest::Response, AiClientError> {
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();

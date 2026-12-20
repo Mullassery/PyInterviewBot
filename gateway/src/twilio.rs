@@ -1374,6 +1374,7 @@ mod tests {
             scheduler: None,
             calendar: None,
             audit: None,
+            teams: None,
         };
         let body = b"CallSid=CA123&CallStatus=completed";
         let path = format!("/channels/twilio/voice/status?call_id={}", call.id);

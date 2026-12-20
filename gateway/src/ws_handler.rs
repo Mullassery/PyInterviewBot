@@ -66,6 +66,7 @@ pub struct AppState {
     pub scheduler: Option<crate::scheduler::SchedulerStore>,
     pub calendar: Option<std::sync::Arc<crate::calendar::CalendarClient>>,
     pub audit: Option<std::sync::Arc<crate::audit::AuditStore>>,
+    pub teams: Option<std::sync::Arc<teams_adapter::service::TeamsService>>,
 }
 
 pub(crate) fn authorized(
@@ -95,6 +96,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::calendar::router())
         .merge(crate::reminders::router())
         .merge(crate::audit::router())
+        .merge(crate::teams::router())
         .with_state(state)
 }
 
