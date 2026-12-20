@@ -504,6 +504,15 @@ meeting that people held, with quotes linked to meeting times. Transcripts need
 recorded consent. Setup, API, limits and the live validation steps are in
 [`docs/TEAMS.md`](docs/TEAMS.md).
 
+- **For AI voice interviews, use the web interview.** The AI cannot join a Teams
+  call.
+- **Use Teams for interviews that people hold**, once the adapter has passed
+  validation in a real tenant. So far it has only simulated tests.
+- **Rusty Teams is not a good base for interviews.** It is an unofficial desktop
+  client that depends on a person's browser session, and its calls are unstable.
+  The adapter uses official Microsoft APIs instead. See the
+  [audit](docs/RUSTY_TEAMS_AUDIT.md#is-rusty-teams-good-for-interviews).
+
 ## Scheduled outbound actions
 
 A durable SQLite-backed scheduler sends WhatsApp messages or starts Twilio calls

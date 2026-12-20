@@ -28,6 +28,23 @@ On 2026-12-20 `teams-check` ran against Microsoft's public servers. The bot's
 signing keys load and work, and a sign-in with made-up credentials is refused and
 explained correctly. Nothing that needs a tenant has been tried.
 
+## Which kind of interview to use
+
+| Interview | Use | Status |
+|---|---|---|
+| AI interviews by voice | PyInterviewBot's [web interview](../README.md), not Teams | Works locally. Before remote candidates use it, it needs HTTPS and the other safeguards in [`SECURITY.md`](../SECURITY.md) |
+| People hold a Teams meeting, AI grades the transcript | This adapter | Simulated tests only |
+| AI interviews by text in Teams chat | This adapter, for people in a tenant that has the bot | Simulated tests only. Outside candidates often cannot reach the bot |
+| AI joins a Teams call and speaks | Not possible now | Needs a separate .NET service on Windows in Azure |
+
+**Rusty Teams is not a good base for interviews.** It is an unofficial desktop
+client for one signed-in person. This adapter uses Microsoft's official APIs and
+only three small pieces of its code. See
+[the reasons](RUSTY_TEAMS_AUDIT.md#is-rusty-teams-good-for-interviews).
+
+**A personal Microsoft account is not enough.** The adapter needs a Microsoft 365
+work or school tenant and an administrator who approves it.
+
 ## How it works
 
 ```

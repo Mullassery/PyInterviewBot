@@ -18,6 +18,26 @@ documented Microsoft Graph and Bot Connector APIs with its own app registration.
 Three small pieces of upstream logic are adapted into it; see
 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).
 
+## Is Rusty Teams good for interviews?
+
+**No.** It is a desktop Teams client for a person, not a service that can run
+interviews. This comes from its source and README; the app was not run.
+
+| Interviews need | Rusty Teams |
+|---|---|
+| An AI that works unattended | No. It borrows the tokens of a person's browser session |
+| Reliable calls | No. Its README calls them "still unstable" and warns of dropped audio, failed joins and crashes |
+| Stable interfaces | No. It is unofficial and relies on private Microsoft web APIs that can change at any time |
+| Separate customers | No. It stores one person's data, and an admin cannot limit its access per customer |
+| Approved recording and consent | No. It does not use Microsoft's supported route for bots that record or transcribe |
+
+A human interviewer could use it as a personal Teams app, but the official app is
+safer for a real interview.
+
+PyInterviewBot's own `teams-adapter` is a different thing: it uses official APIs.
+[`TEAMS.md`](TEAMS.md#which-kind-of-interview-to-use) says which kinds of interview
+it suits.
+
 ## Why `session` decides everything
 
 - `session/src/session.rs` attaches to a Chrome DevTools endpoint
