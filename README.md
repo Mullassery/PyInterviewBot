@@ -118,7 +118,7 @@ dependency-ordered plan and exact blockers.
   safeguards. See [`SECURITY.md`](SECURITY.md) and
   [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md).
 - **Not a general-purpose Python library.** `ai-service` is published on PyPI as
-  [`pyinterviewbot-ai` 0.1.3](https://pypi.org/project/pyinterviewbot-ai/) (Python 3.11+),
+  [`pyinterviewbot-ai` 0.1.5](https://pypi.org/project/pyinterviewbot-ai/) (Python 3.11+),
   but installing it alone still expects local model configuration. Run it from this repo
   unless you specifically want that.
 - **No live E2E in CI.** CI runs deterministic mock-provider tests; the real integration
@@ -126,7 +126,7 @@ dependency-ordered plan and exact blockers.
 
 ## Project status
 
-**Working MVP / early prototype.** Version 0.1.3 plus the 2026-10-28 tenant-isolation and
+**Working MVP / early prototype.** Version 0.1.5, including the 2026-10-28 tenant-isolation and
 multi-channel work. The local web voice path, deterministic mock path, native Rust
 runtime, recording controls, channel-neutral API, scheduler, reminders, Twilio
 voice/Media Streams, WhatsApp text/voice-note intake, and Google/Outlook event
@@ -149,7 +149,7 @@ Prerequisites:
 - [Ollama](https://ollama.com) running locally, with `ollama pull qwen2.5:7b-instruct`
 - `ffmpeg` on your PATH (used by the integration test script for resampling)
 
-Published release: [`pyinterviewbot-ai` 0.1.3](https://pypi.org/project/pyinterviewbot-ai/) (Python 3.11+). It contains the ASR/LLM/TTS service only; the repo checkout remains the supported path because local model configuration is required.
+Published release: [`pyinterviewbot-ai` 0.1.5](https://pypi.org/project/pyinterviewbot-ai/) (Python 3.11+). It contains the ASR/LLM/TTS service only; the repo checkout remains the supported path because local model configuration is required.
 
 ```bash
 # 1. Pull the LLM

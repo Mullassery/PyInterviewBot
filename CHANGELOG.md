@@ -6,6 +6,12 @@ pre-1.0 and does not yet follow Semantic Versioning strictly.
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-20
+
+The first PyPI release since 0.1.3; it includes 0.1.4, which was not published
+there. The PyPI package is the Python ai-service only. The gateway, the Teams
+adapter and the scripts come from this repository.
+
 ### Added (Microsoft Teams, simulated tests only)
 
 - `teams-adapter`: schedule, move and cancel Teams interviews, remind and message
