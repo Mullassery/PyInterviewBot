@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 
 import httpx
 import pytest
@@ -487,3 +489,51 @@ def test_existing_artifact_hashes_unchanged_without_coding_tasks() -> None:
 
     assert "coding_tasks" not in canonical_payload(artifact)["interview_template"]
     assert len(content_hash_for(artifact)) == 64
+
+
+async def test_timeout_also_stops_processes_the_code_started(unsafe_runner, tmp_path) -> None:
+    marker = tmp_path / "grandchild-survived"
+    code = (
+        "import subprocess, sys\n"
+        "subprocess.Popen([sys.executable, '-c', "
+        f"\"import time, pathlib; time.sleep(2); pathlib.Path({str(marker)!r}).write_text('x')\"])\n"
+        "def solve(e):\n    while True:\n        pass\n"
+    )
+    task = BACKEND_RETRY_TASK.model_copy(update={"time_limit_s": 1.0})
+    result = await code_runner.run_submission(task, code)
+    assert result.timed_out
+    await asyncio.sleep(2.5)
+    assert not marker.exists()
+
+
+async def test_endless_output_is_cut_off_without_waiting_for_the_timeout(unsafe_runner) -> None:
+    task = BACKEND_RETRY_TASK.model_copy(update={"time_limit_s": 8.0})
+    code = "import sys\nwhile True:\n    sys.__stdout__.write('x' * 65536)\n"
+    started = time.monotonic()
+    result = await code_runner.run_submission(task, code)
+    assert time.monotonic() - started < 6
+    assert not result.timed_out
+    assert result.compile_error  # no result line within the cap
+
+
+async def test_docker_timeout_kills_the_named_container(monkeypatch, tmp_path) -> None:
+    log = tmp_path / "docker.log"
+    fake = tmp_path / "docker"
+    fake.write_text(
+        "#!/bin/sh\n"
+        f'echo "$@" >> {log}\n'
+        f'if [ "$1" = run ]; then echo $$ > {tmp_path}/pid; exec sleep 30; fi\n'
+        f'if [ "$1" = kill ]; then kill "$(cat {tmp_path}/pid)"; fi\n'
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("PYINTERVIEWBOT_CODE_RUNNER", "docker")
+    monkeypatch.setenv("PYINTERVIEWBOT_DOCKER_BIN", str(fake))
+    monkeypatch.setattr(code_runner, "DOCKER_START_ALLOWANCE_S", 0.0)
+    task = BACKEND_RETRY_TASK.model_copy(update={"time_limit_s": 0.5})
+    result = await code_runner.run_submission(task, "def solve(e):\n    return 1\n")
+    assert result.timed_out
+    lines = log.read_text().splitlines()
+    # The timeout may fire before the fake client has logged its own start.
+    (run_line,) = [line for line in lines if line.startswith("run ")]
+    name = next(a.split("=", 1)[1] for a in run_line.split() if a.startswith("--name="))
+    assert f"kill {name}" in lines
