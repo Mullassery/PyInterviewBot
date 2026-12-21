@@ -1,9 +1,18 @@
 # PyInterviewBot
 
-[![PyPI](https://img.shields.io/pypi/v/pyinterviewbot-ai)](https://pypi.org/project/pyinterviewbot-ai/)
-[![CI](https://github.com/Mullassery/PyInterviewBot/actions/workflows/ci.yml/badge.svg)](https://github.com/Mullassery/PyInterviewBot/actions/workflows/ci.yml)
-[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue)](https://www.python.org)
-[![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
+<!-- badges:start -->
+[![PyPI Version](https://img.shields.io/pypi/v/pyinterviewbot-ai?logo=pypi&logoColor=white)](https://pypi.org/project/pyinterviewbot-ai/)
+[![PyPI Downloads](https://img.shields.io/pypi/dm/pyinterviewbot-ai?label=downloads%2Fmonth&logo=pypi&logoColor=white)](https://pypistats.org/packages/pyinterviewbot-ai)
+[![Python Versions](https://img.shields.io/badge/python-3.11%2B-blue?logo=python&logoColor=white)](https://pypi.org/project/pyinterviewbot-ai/)
+[![License](https://img.shields.io/github/license/Mullassery/PyInterviewBot)](https://github.com/Mullassery/PyInterviewBot/blob/main/LICENSE)
+
+[![CI](https://github.com/Mullassery/PyInterviewBot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Mullassery/PyInterviewBot/actions/workflows/ci.yml)
+
+[![GitHub Stars](https://img.shields.io/github/stars/Mullassery/PyInterviewBot?style=social)](https://github.com/Mullassery/PyInterviewBot/stargazers)
+[![GitHub Forks](https://img.shields.io/github/forks/Mullassery/PyInterviewBot?style=social)](https://github.com/Mullassery/PyInterviewBot/forks)
+[![Last Commit](https://img.shields.io/github/last-commit/Mullassery/PyInterviewBot)](https://github.com/Mullassery/PyInterviewBot/commits/main)
+[![Open Issues](https://img.shields.io/github/issues/Mullassery/PyInterviewBot)](https://github.com/Mullassery/PyInterviewBot/issues)
+<!-- badges:end -->
 
 A voice-first AI talent-assessment platform: the candidate hears a question, answers by voice, and experiences a conversation. Behind the scenes the system transcribes, extracts evidence, and adapts.
 
