@@ -148,6 +148,21 @@ see the
 See [`docs/ROADMAP.md`](docs/ROADMAP.md),
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), and [`CHANGELOG.md`](CHANGELOG.md).
 
+## What is tested
+
+**Well**: automated tests run the real code, including failures, against the real database or service it needs. **Partly**: only some paths are tested, or a local stand-in replaces the outside service. **No**: no automated test runs it. Try anything not marked **Well** with your own setup before you rely on it.
+
+| Area | Tested | How | Not tested |
+|---|---|---|---|
+| Interview flow, scoring, reports, review | **Well** | 226 Python tests with a practice model | How fair or accurate a real model is |
+| Sign-in, tenants kept apart, retention, audit | **Well** | Python tests with a real SQLite file | An independent security review |
+| Rust voice server | **Partly** | 136 Rust tests | A real phone call |
+| Running candidates' code | **Partly** | Python tests on this machine | An independent review of the sandbox |
+| Twilio, calendars, Teams, Voxora | **Partly** | Stand-ins | Real accounts |
+| Speech recognition and speech | **No** | Only small parts | Real audio with a real model |
+
+Last checked: 2026-12-23.
+
 ## Installation
 
 Prerequisites:
