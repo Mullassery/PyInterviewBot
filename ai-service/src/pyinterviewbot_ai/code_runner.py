@@ -29,10 +29,12 @@ import json
 import math
 import os
 import shutil
+import signal
 import sqlite3
 import sys
 import tempfile
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -44,6 +46,7 @@ MAX_OUTPUT_BYTES = 256_000
 MAX_SQL_ROWS = 1_000
 RESULT_MARKER = "__PIB_RESULT__"
 DEFAULT_DOCKER_IMAGE = "python:3.12-slim"
+DOCKER_START_ALLOWANCE_S = 10.0
 
 
 class RunnerUnavailableError(RuntimeError):
@@ -174,13 +177,18 @@ def _limit_child() -> None:  # pragma: no cover - runs in the child process
     os.setsid()
 
 
-def _docker_command(workdir: Path) -> list[str]:
+def _docker_bin() -> str:
+    return os.environ.get("PYINTERVIEWBOT_DOCKER_BIN", "docker")
+
+
+def _docker_command(workdir: Path, name: str) -> list[str]:
     image = os.environ.get("PYINTERVIEWBOT_CODE_RUNNER_IMAGE", DEFAULT_DOCKER_IMAGE)
     return [
-        os.environ.get("PYINTERVIEWBOT_DOCKER_BIN", "docker"),
+        _docker_bin(),
         "run",
         "--rm",
         "-i",
+        f"--name={name}",
         "--network=none",
         "--read-only",
         "--tmpfs=/tmp:rw,noexec,nosuid,size=16m",
@@ -202,8 +210,21 @@ def _docker_command(workdir: Path) -> list[str]:
 
 
 async def _run_process(
-    command: list[str], stdin: bytes, timeout: float, *, local: bool
+    command: list[str],
+    stdin: bytes,
+    timeout: float,
+    *,
+    local: bool,
+    container: str | None = None,
 ) -> tuple[bytes, bool]:
+    """Run ``command``, returning at most ``MAX_OUTPUT_BYTES`` of its stdout.
+
+    Output is read as it arrives and the run is stopped once the cap is
+    passed, so a candidate cannot make the service buffer unbounded output.
+    On a timeout everything the run started is stopped: the local child's
+    whole process group, or the named container (killing only the
+    ``docker run`` client would leave the container running).
+    """
     process = await asyncio.create_subprocess_exec(
         *command,
         stdin=asyncio.subprocess.PIPE,
@@ -212,13 +233,57 @@ async def _run_process(
         env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONHASHSEED": "0"},
         preexec_fn=_limit_child if local else None,
     )
-    try:
-        stdout, _ = await asyncio.wait_for(process.communicate(stdin), timeout)
-        return stdout[:MAX_OUTPUT_BYTES], False
-    except TimeoutError:
-        process.kill()
+
+    async def exchange() -> bytes:
+        assert process.stdin is not None and process.stdout is not None
+        try:
+            process.stdin.write(stdin)
+            await process.stdin.drain()
+            process.stdin.close()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        output = bytearray()
+        while chunk := await process.stdout.read(65536):
+            output += chunk
+            if len(output) > MAX_OUTPUT_BYTES:
+                await _stop(process, local=local, container=container)
+                break
         await process.wait()
+        return bytes(output[:MAX_OUTPUT_BYTES])
+
+    try:
+        return await asyncio.wait_for(exchange(), timeout), False
+    except TimeoutError:
+        await _stop(process, local=local, container=container)
         return b"", True
+
+
+async def _stop(
+    process: asyncio.subprocess.Process, *, local: bool, container: str | None
+) -> None:
+    if container is not None:
+        try:
+            killer = await asyncio.create_subprocess_exec(
+                _docker_bin(),
+                "kill",
+                container,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            await asyncio.wait_for(killer.wait(), 15)
+        except (OSError, TimeoutError):
+            pass
+    if process.returncode is None:
+        try:
+            if local:
+                # The child called setsid(), so its pid is its process group:
+                # this also stops anything the candidate's code spawned.
+                os.killpg(process.pid, signal.SIGKILL)
+            else:
+                process.kill()
+        except ProcessLookupError:
+            pass
+    await process.wait()
 
 
 async def run_python(task: CodingTask, code: str) -> RunResult:
@@ -242,15 +307,21 @@ async def run_python(task: CodingTask, code: str) -> RunResult:
         os.chmod(workdir, 0o755)
         for name in ("harness.py", "candidate.py"):
             os.chmod(workdir / name, 0o644)
+        container = None
         if backend == "docker":
-            command = _docker_command(workdir)
+            container = f"pib-code-{uuid.uuid4().hex[:16]}"
+            command = _docker_command(workdir, container)
         else:
             command = [sys.executable, "-I", "-S", str(workdir / "harness.py")]
         started = time.perf_counter()
         # Container start-up gets a fixed allowance on top of the task limit.
-        allowance = 10.0 if backend == "docker" else 0.0
+        allowance = DOCKER_START_ALLOWANCE_S if backend == "docker" else 0.0
         output, timed_out = await _run_process(
-            command, spec, task.time_limit_s + allowance, local=backend == "subprocess"
+            command,
+            spec,
+            task.time_limit_s + allowance,
+            local=backend == "subprocess",
+            container=container,
         )
         result.duration_ms = int((time.perf_counter() - started) * 1000)
     finally:
