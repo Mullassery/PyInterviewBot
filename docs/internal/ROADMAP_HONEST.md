@@ -32,10 +32,8 @@ re-verified and what new gaps were found.
 
 ## Built but not independently tested
 
-- **ai-service has zero automated tests.** `pytest`/`pytest-asyncio`/`httpx`
-  are dev dependencies and a `tests/` directory doesn't even exist yet — the
-  only verification of `asr.py`/`tts.py`/`llm.py`/`agent.py`/`db.py` is the
-  one manual e2e script and ad-hoc `curl` calls during development.
+- **ai-service tests use mock providers.** `ai-service/tests/` now exists and runs
+  in CI, but real ASR, TTS and LLM output is only checked by the manual e2e script.
 - **gateway's async orchestration has zero Rust-level test coverage.** The
   state machine and VAD are unit tested in isolation, but `ws_handler.rs`'s
   `speak()`/`listen_for_turn()`/`speak_recovery()` functions — the actual
