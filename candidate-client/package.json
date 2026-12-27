@@ -1,5 +1,11 @@
 {
   "name": "candidate-client",
+  "author": "Georgi Mammen Mullassery <mullassery@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Mullassery/PyInterviewBot.git",
+    "directory": "candidate-client"
+  },
   "private": true,
   "version": "0.0.0",
   "type": "module",

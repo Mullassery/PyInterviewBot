@@ -1,8 +1,10 @@
 [package]
 name = "gateway"
 version.workspace = true
+authors.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [features]
 local-neural = ["voice-runtime/local-neural"]

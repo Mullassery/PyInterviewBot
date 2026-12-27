@@ -1,6 +1,6 @@
 [project]
 name = "pyinterviewbot-ai"
-version = "0.1.5"
+version = "0.1.6"
 description = "Local ASR/LLM/TTS + evidence-engine orchestration service for PyInterviewBot"
 readme = "README.md"
 license = "Apache-2.0"
@@ -20,6 +20,11 @@ dependencies = [
     "python-multipart>=0.0.32",
     "uvicorn[standard]>=0.53.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Mullassery/PyInterviewBot"
+Repository = "https://github.com/Mullassery/PyInterviewBot"
+Issues = "https://github.com/Mullassery/PyInterviewBot/issues"
 
 [project.scripts]
 pyinterviewbot-ai = "pyinterviewbot_ai.main:main"
