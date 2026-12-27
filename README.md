@@ -135,7 +135,7 @@ dependency-ordered plan and exact blockers.
 
 ## Project status
 
-**Working MVP / early prototype.** Version 0.1.5, including the 2026-10-28 tenant-isolation and
+**Working MVP / early prototype.** Version 0.1.6, including the 2026-10-28 tenant-isolation and
 multi-channel work. The local web voice path, deterministic mock path, native Rust
 runtime, recording controls, channel-neutral API, scheduler, reminders, Twilio
 voice/Media Streams, WhatsApp text/voice-note intake, and Google/Outlook event

@@ -6,6 +6,13 @@ pre-1.0 and does not yet follow Semantic Versioning strictly.
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-27
+
+### Changed
+
+- Package metadata links to the GitHub repository.
+
+
 ## [0.1.5] - 2026-12-20
 
 The first PyPI release since 0.1.3; it includes 0.1.4, which was not published
